@@ -3,6 +3,7 @@ import { CfnOutput, Stack, StackProps } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import { Stage } from './config';
 import { Data } from './data';
+import { Web } from './web';
 
 // Extra settings for our stack, on top of the normal StackProps.
 export interface RamenAppStackProps extends StackProps {
@@ -23,5 +24,9 @@ export class RamenAppStack extends Stack {
 
     const api = new Api(this, 'Api', { stage: props.stage });
     new CfnOutput(this, 'ApiUrl', { value: api.url });
+
+    const web = new Web(this, 'Web', { stage: props.stage });
+    new CfnOutput(this, 'WebUrl', { value: web.url });
+    new CfnOutput(this, 'WebDistributionId', { value: web.distributionId });
   }
 }
