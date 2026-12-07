@@ -6,7 +6,8 @@
     "cdk": "cdk",
     "synth": "cdk synth",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "pretest": "npm run build -w @ramen/web"
   },
   "dependencies": {
     "aws-cdk-lib": "^2.278.0",

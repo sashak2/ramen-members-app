@@ -1,0 +1,22 @@
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  background: #fff;
+  color: #1f2937;
+}
+
+main {
+  max-width: 32rem;
+  margin: 0 auto;
+  padding: 3rem 1.5rem;
+  text-align: center;
+}
+
+h1 {
+  color: #b91c1c;
+}
+
+.note {
+  font-size: 0.875rem;
+  color: #6b7280;
+}
