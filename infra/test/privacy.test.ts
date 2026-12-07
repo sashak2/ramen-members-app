@@ -8,6 +8,7 @@ function templateFor(stage: Stage): Template {
   const app = new App();
   const stack = new RamenAppStack(app, `Test-${stage}`, {
     stage,
+    senderEmail: 'test@example.com',
     env: { account: '111111111111', region: 'ca-central-1' },
   });
   return Template.fromStack(stack);

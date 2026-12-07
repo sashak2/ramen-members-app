@@ -6,7 +6,10 @@ import { STAGES } from '../lib/config';
 import { RamenAppStack } from '../lib/ramen-app-stack';
 
 describe.each(STAGES)('web (%s)', (stage) => {
-  const stack = new RamenAppStack(new App(), `WebTest-${stage}`, { stage });
+  const stack = new RamenAppStack(new App(), `WebTest-${stage}`, {
+    stage,
+    senderEmail: 'test@example.com',
+  });
   const template = Template.fromStack(stack);
 
   it('has one private bucket with no public access and HTTPS only', () => {
