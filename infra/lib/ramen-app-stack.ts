@@ -1,3 +1,4 @@
+import { Api } from './api';
 import { CfnOutput, Stack, StackProps } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import { Stage } from './config';
@@ -19,5 +20,8 @@ export class RamenAppStack extends Stack {
     // Show the generated table names after "cdk deploy".
     new CfnOutput(this, 'AppTableName', { value: data.appTable.tableName });
     new CfnOutput(this, 'LogTableName', { value: data.logTable.tableName });
+
+    const api = new Api(this, 'Api', { stage: props.stage });
+    new CfnOutput(this, 'ApiUrl', { value: api.url });
   }
 }

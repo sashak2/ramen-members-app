@@ -1,5 +1,14 @@
 {
   "name": "@ramen/api",
   "version": "0.0.0",
-  "private": true
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.164",
+    "@types/node": "^24.19.4",
+    "vitest": "^5.1.2"
+  }
 }
