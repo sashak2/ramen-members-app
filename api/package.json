@@ -10,5 +10,9 @@
     "@types/aws-lambda": "^8.10.164",
     "@types/node": "^24.19.4",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@aws-sdk/client-cognito-identity-provider": "^3.1186.0",
+    "ulid": "^3.0.2"
   }
 }
