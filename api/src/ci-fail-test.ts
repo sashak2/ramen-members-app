@@ -1,1 +1,1 @@
-export const oops = 'double quotes';
+export const   oops = "double quotes"
