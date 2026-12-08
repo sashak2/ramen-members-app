@@ -14,6 +14,15 @@ updates:
         dependency-type: 'development'
       app-libraries:
         dependency-type: 'production'
+    ignore:
+      # typescript-eslint doesn't support TypeScript 7 yet ("does not support TS 7.0").
+      # Remove this when it does, then update TypeScript in its own PR.
+      - dependency-name: 'typescript'
+        update-types: ['version-update:semver-major']
+      # Node types must match the Node version we run (24: laptop, CI, Lambda).
+      # Change this together with .nvmrc and the Lambda runtime.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: 'github-actions'
     directory: '/'
