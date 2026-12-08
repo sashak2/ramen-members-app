@@ -1,0 +1,65 @@
+# CI: checks every pull request into main (step 15).
+# It needs no AWS access and no secrets, so it is safe for any PR.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+# The token GitHub gives this workflow can only read the repo.
+permissions:
+  contents: read
+
+# A new push to the same PR cancels the older, now useless run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    # This name is the status check that the "Protect main" ruleset requires.
+    name: Checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # Don't send CDK CLI usage data from CI.
+      CDK_DISABLE_CLI_TELEMETRY: 'true'
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js (version from .nvmrc)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Test api
+        run: npm test -w @ramen/api
+
+      - name: Build web
+        run: npm run build -w @ramen/web
+
+      # --ignore-scripts skips infra's "pretest" script (it would build web again).
+      - name: Test infra (CDK assertions)
+        run: npm test -w @ramen/infra --ignore-scripts
+
+      # A placeholder sender email: synth only needs a value that looks like an email.
+      # The real one is a secret that only deploy jobs on main can read (step 16).
+      - name: CDK synth
+        working-directory: infra
+        run: npx cdk synth --quiet -c senderEmail=ci-placeholder@example.com
