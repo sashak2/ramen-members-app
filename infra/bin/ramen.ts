@@ -1,5 +1,6 @@
 import { App, Tags } from 'aws-cdk-lib';
 import { REGION, STAGES } from '../lib/config';
+import { GitHubOidcStack } from '../lib/github-oidc-stack';
 import { RamenAppStack } from '../lib/ramen-app-stack';
 
 const app = new App();
@@ -21,3 +22,11 @@ for (const stage of STAGES) {
   Tags.of(stack).add('project', 'ramen-members-app');
   Tags.of(stack).add('stage', stage);
 }
+
+// Step 13: the GitHub OIDC provider and the two deploy roles.
+// Deployed once from the laptop; GitHub Actions never deploys this stack.
+const oidcStack = new GitHubOidcStack(app, 'RamenGitHubOidc', {
+  env: { account: process.env.CDK_DEFAULT_ACCOUNT, region: REGION },
+  terminationProtection: true, // "cdk destroy" must not delete it by mistake
+});
+Tags.of(oidcStack).add('project', 'ramen-members-app');
