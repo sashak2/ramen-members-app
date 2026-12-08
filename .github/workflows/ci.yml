@@ -1,18 +1,23 @@
 # CI: checks every pull request into main (step 15).
 # It needs no AWS access and no secrets, so it is safe for any PR.
+# deploy.yml (step 16) runs the same checks by calling this file.
 name: CI
 
 on:
   pull_request:
     branches: [main]
+  # Lets another workflow (deploy.yml) run this one as a step: a "reusable workflow".
+  workflow_call:
 
 # The token GitHub gives this workflow can only read the repo.
 permissions:
   contents: read
 
 # A new push to the same PR cancels the older, now useless run.
+# When deploy.yml calls this file there is no PR number, so each run gets
+# its own group (run_id) and is never cancelled here; deploy.yml has its own rule.
 concurrency:
-  group: ci-${{ github.event.pull_request.number }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
