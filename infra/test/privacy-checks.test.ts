@@ -1,0 +1,242 @@
+import { describe, expect, it } from 'vitest';
+import { Aws, checkStack } from '../scripts/privacy-checks';
+
+const NOW = Date.UTC(2026, 11, 8);
+const SECRET_EMAIL = 'member1@example.com';
+
+// A fake AWS: answers like a healthy, privacy-friendly stack.
+// "changes" lets a test break one answer, keyed by "service command".
+function fakeAws(stage: 'dev' | 'prod', changes: Record<string, unknown> = {}) {
+  const stack = `RamenApp-${stage}`;
+  const isProd = stage === 'prod';
+  const answers: Record<string, unknown> = {
+    'cloudformation describe-stacks': {
+      Stacks: [{ StackStatus: 'UPDATE_COMPLETE' }],
+    },
+    'cloudformation list-stack-resources': {
+      StackResourceSummaries: [
+        {
+          ResourceType: 'AWS::DynamoDB::Table',
+          PhysicalResourceId: `${stack}-AppTable-1`,
+        },
+        {
+          ResourceType: 'AWS::DynamoDB::Table',
+          PhysicalResourceId: `${stack}-LogTable-2`,
+        },
+        {
+          ResourceType: 'AWS::ApiGatewayV2::Api',
+          PhysicalResourceId: 'api123',
+        },
+        {
+          ResourceType: 'AWS::CloudFront::Distribution',
+          PhysicalResourceId: 'E123',
+        },
+        { ResourceType: 'AWS::S3::Bucket', PhysicalResourceId: 'bucket-1' },
+        {
+          ResourceType: 'AWS::Cognito::UserPool',
+          PhysicalResourceId: 'ca-central-1_abc',
+        },
+      ],
+    },
+    'dynamodb describe-continuous-backups': {
+      ContinuousBackupsDescription: {
+        PointInTimeRecoveryDescription: {
+          PointInTimeRecoveryStatus: 'ENABLED',
+        },
+      },
+    },
+    'dynamodb describe-time-to-live': {
+      TimeToLiveDescription: {
+        TimeToLiveStatus: 'ENABLED',
+        AttributeName: 'expiresAt',
+      },
+    },
+    'dynamodb describe-table': { Table: { DeletionProtectionEnabled: isProd } },
+    'logs describe-log-groups': {
+      logGroups: [
+        { logGroupName: `${stack}-HealthLogs-1`, retentionInDays: 30 },
+      ],
+    },
+    'logs filter-log-events': {
+      events: [
+        { message: 'START RequestId: 1' },
+        { message: '{"message":"userId created"}' },
+      ],
+    },
+    'apigatewayv2 get-stage': {
+      DefaultRouteSettings: {
+        ThrottlingRateLimit: 10,
+        ThrottlingBurstLimit: 20,
+      },
+    },
+    'cloudfront get-distribution-config': {
+      DistributionConfig: { Logging: { Enabled: false } },
+    },
+    's3api get-bucket-logging': {},
+    's3api get-public-access-block': {
+      PublicAccessBlockConfiguration: {
+        BlockPublicAcls: true,
+        IgnorePublicAcls: true,
+        BlockPublicPolicy: true,
+        RestrictPublicBuckets: true,
+      },
+    },
+    'cognito-idp describe-user-pool': {
+      UserPool: {
+        SchemaAttributes: [
+          { Name: 'sub', Required: true },
+          { Name: 'email', Required: true },
+          { Name: 'phone_number', Required: false },
+        ],
+        EmailConfiguration: {
+          SourceArn:
+            'arn:aws:ses:ca-central-1:111111111111:identity/sender@example.com',
+        },
+        DeletionProtection: isProd ? 'ACTIVE' : 'INACTIVE',
+      },
+    },
+    'cognito-idp list-users': {
+      Users: [
+        {
+          Attributes: [
+            { Name: 'sub', Value: 'abc' },
+            { Name: 'email', Value: SECRET_EMAIL },
+            { Name: 'email_verified', Value: 'true' },
+            { Name: 'custom:userId', Value: '01JF0000000000000000000000' },
+          ],
+        },
+      ],
+    },
+    ...changes,
+  };
+  const calls: string[][] = [];
+  const aws: Aws = async (args) => {
+    calls.push(args);
+    const key = `${args[0]} ${args[1]}`;
+    if (!(key in answers)) throw new Error(`unexpected command: ${key}`);
+    return answers[key];
+  };
+  return { aws, calls };
+}
+
+const failed = (results: { ok: boolean; name: string }[]) =>
+  results.filter((r) => !r.ok).map((r) => r.name);
+
+describe.each(['dev', 'prod'] as const)('privacy checks (%s)', (stage) => {
+  it('passes for a healthy stack', async () => {
+    const results = await checkStack(stage, fakeAws(stage).aws, NOW);
+    expect(failed(results)).toEqual([]);
+    expect(results.length).toBeGreaterThan(15);
+  });
+
+  it('only reads (describe, get, list, filter commands)', async () => {
+    const { aws, calls } = fakeAws(stage);
+    await checkStack(stage, aws, NOW);
+    for (const args of calls) {
+      expect(args[1]).toMatch(/^(describe|get|list|filter)-/);
+    }
+  });
+});
+
+describe('privacy checks find problems', () => {
+  it('a log group that never expires', async () => {
+    const { aws } = fakeAws('dev', {
+      'logs describe-log-groups': {
+        logGroups: [{ logGroupName: '/aws/lambda/RamenApp-dev-Fn-1' }],
+      },
+    });
+    const results = await checkStack('dev', aws, NOW);
+    expect(failed(results)).toEqual(['Every log group keeps 30 days']);
+    expect(results.find((r) => !r.ok)?.detail).toContain('never expires');
+  });
+
+  it('an email address in a log line, without printing it', async () => {
+    const { aws } = fakeAws('dev', {
+      'logs filter-log-events': {
+        events: [{ message: `sign-in for ${SECRET_EMAIL}` }],
+      },
+    });
+    const results = await checkStack('dev', aws, NOW);
+    expect(failed(results)).toEqual([
+      'No email addresses in the logs (last 30 days)',
+    ]);
+    expect(JSON.stringify(results)).not.toContain(SECRET_EMAIL);
+  });
+
+  it('a user with more personal data than the email', async () => {
+    const { aws } = fakeAws('dev', {
+      'cognito-idp list-users': {
+        Users: [{ Attributes: [{ Name: 'email' }, { Name: 'phone_number' }] }],
+      },
+    });
+    const results = await checkStack('dev', aws, NOW);
+    expect(failed(results)).toEqual(['Users store only email + our id']);
+    expect(results.find((r) => !r.ok)?.detail).toBe('also: phone_number');
+  });
+
+  it('access logs turned on (API, CloudFront, S3)', async () => {
+    const { aws } = fakeAws('dev', {
+      'apigatewayv2 get-stage': {
+        AccessLogSettings: {
+          DestinationArn: 'arn:aws:logs:ca-central-1:1:log-group:x',
+        },
+        DefaultRouteSettings: {
+          ThrottlingRateLimit: 10,
+          ThrottlingBurstLimit: 20,
+        },
+      },
+      'cloudfront get-distribution-config': {
+        DistributionConfig: { Logging: { Enabled: true } },
+      },
+      's3api get-bucket-logging': { LoggingEnabled: { TargetBucket: 'logs' } },
+    });
+    expect(failed(await checkStack('dev', aws, NOW))).toEqual([
+      'API access logs off',
+      'CloudFront access logs off',
+      'S3 access logs off',
+    ]);
+  });
+
+  it('prod without deletion protection, TTL or backups', async () => {
+    const { aws } = fakeAws('prod', {
+      'dynamodb describe-table': {
+        Table: { DeletionProtectionEnabled: false },
+      },
+      'dynamodb describe-time-to-live': {
+        TimeToLiveDescription: { TimeToLiveStatus: 'DISABLED' },
+      },
+      'dynamodb describe-continuous-backups': {},
+    });
+    const names = failed(await checkStack('prod', aws, NOW));
+    expect(names).toHaveLength(6); // 3 problems x 2 tables
+    expect(names).toContain('AppTable-1: deletion protection on');
+  });
+
+  it('a stack whose last deploy rolled back', async () => {
+    const { aws } = fakeAws('prod', {
+      'cloudformation describe-stacks': {
+        Stacks: [{ StackStatus: 'UPDATE_ROLLBACK_COMPLETE' }],
+      },
+    });
+    expect(failed(await checkStack('prod', aws, NOW))).toEqual([
+      'Stack is deployed',
+    ]);
+  });
+
+  it('login emails sent from outside Canada', async () => {
+    const { aws } = fakeAws('dev', {
+      'cognito-idp describe-user-pool': {
+        UserPool: {
+          SchemaAttributes: [{ Name: 'email', Required: true }],
+          EmailConfiguration: {
+            SourceArn: 'arn:aws:ses:us-east-1:1:identity/x',
+          },
+          DeletionProtection: 'INACTIVE',
+        },
+      },
+    });
+    expect(failed(await checkStack('dev', aws, NOW))).toEqual([
+      'Login emails sent by SES in ca-central-1',
+    ]);
+  });
+});
