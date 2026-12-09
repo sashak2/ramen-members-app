@@ -36,6 +36,12 @@ This page records them so they can be checked or set up again.
   dev and its smoke test pass) with `stage: prod`. The stage name is also the
   environment name, so the job gets that environment's secrets and rules.
 - The prod job waits for my approval up to 30 days, then fails by itself.
+- `deploy.yml` passes `secrets: inherit` to `deploy-stage.yml`. Without it,
+  the called job gets **no** secrets, not even its own environment's (the
+  first step 17 run failed with "Could not load credentials"). `inherit` also
+  passes repository-level secrets, so **don't add any repository-level
+  secrets**: keep them in the environments. `gh secret list` (no `--env`)
+  must stay empty.
 - Each stage has its own concurrency lock on the job (`deploy-dev`,
   `deploy-prod`), not on the whole workflow: a prod job waiting for approval
   would otherwise hold the lock and block every dev deploy.

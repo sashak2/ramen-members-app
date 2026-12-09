@@ -33,6 +33,10 @@ jobs:
     uses: ./.github/workflows/deploy-stage.yml # zizmor: ignore[self-repository]
     with:
       stage: dev
+    # Lets the called job read the secrets of its environment (dev).
+    # Safe here: deploy-stage.yml is our own file at the same commit, and the
+    # repo has no repository-level secrets (keep it that way).
+    secrets: inherit # zizmor: ignore[secrets-inherit]
     # A called workflow can never get more permissions than its caller job.
     permissions:
       contents: read
@@ -46,6 +50,10 @@ jobs:
     uses: ./.github/workflows/deploy-stage.yml # zizmor: ignore[self-repository]
     with:
       stage: prod
+    # Lets the called job read the secrets of its environment (prod).
+    # Safe here: deploy-stage.yml is our own file at the same commit, and the
+    # repo has no repository-level secrets (keep it that way).
+    secrets: inherit # zizmor: ignore[secrets-inherit]
     permissions:
       contents: read
       id-token: write # deploy-stage.yml needs it for the OIDC token

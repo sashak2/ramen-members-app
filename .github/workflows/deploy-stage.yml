@@ -57,6 +57,20 @@ jobs:
           fi
           echo "OK: ${GITHUB_SHA:0:7} is the newest commit on main"
 
+      # Fail early with a clear message if this job can't read its
+      # environment's secrets (an empty role ARN only gives a vague
+      # "Could not load credentials" error later).
+      - name: Check the environment secrets are available
+        env:
+          ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          SENDER_EMAIL: ${{ secrets.SES_SENDER_EMAIL }}
+        run: |
+          if [ -z "$ROLE_ARN" ] || [ -z "$SENDER_EMAIL" ]; then
+            echo "::error::AWS_DEPLOY_ROLE_ARN or SES_SENDER_EMAIL is empty in environment '$STAGE'. Does deploy.yml pass 'secrets: inherit'?"
+            exit 1
+          fi
+          echo "OK: both secrets are set for $STAGE"
+
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
