@@ -12,10 +12,16 @@ export interface RamenAppStackProps extends StackProps {
   senderEmail: string;
 }
 
-// One complete copy of the app. Later steps add Api, Web and Auth here.
+// One complete copy of the app: tables, API, web app and login.
 export class RamenAppStack extends Stack {
   constructor(scope: Construct, id: string, props: RamenAppStackProps) {
-    super(scope, id, props);
+    // "...props" copies all the settings we were given; then we add one more.
+    // Prod gets termination protection: CloudFormation refuses to delete the
+    // stack (also "cdk destroy") until someone turns the protection off.
+    super(scope, id, {
+      ...props,
+      terminationProtection: props.stage === 'prod',
+    });
 
     const isProd = props.stage === 'prod';
     const data = new Data(this, 'Data', { isProd });

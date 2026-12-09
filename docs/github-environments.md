@@ -1,4 +1,4 @@
-# GitHub environments (step 14)
+# GitHub environments (step 14, used by deploys since steps 16–17)
 
 These settings live in GitHub (Settings → Environments), not in code.
 This page records them so they can be checked or set up again.
@@ -29,6 +29,17 @@ This page records them so they can be checked or set up again.
   public and GitHub masks secret values in logs.
 - prod waits for my approval. Admin bypass is off, so every prod deploy
   shows an approval step, also for me.
+
+## How the deploy workflow uses them (step 17)
+
+- `deploy.yml` calls `deploy-stage.yml` twice: with `stage: dev`, then (after
+  dev and its smoke test pass) with `stage: prod`. The stage name is also the
+  environment name, so the job gets that environment's secrets and rules.
+- The prod job waits for my approval up to 30 days, then fails by itself.
+- Each stage has its own concurrency lock on the job (`deploy-dev`,
+  `deploy-prod`), not on the whole workflow: a prod job waiting for approval
+  would otherwise hold the lock and block every dev deploy.
+- How to approve, reject, and handle failures: `docs/deploy-prod.md`.
 
 ## Check
 

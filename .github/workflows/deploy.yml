@@ -1,24 +1,22 @@
-# Deploy: runs on every push to main, which means every merged PR (step 16).
-# 1. the same checks as CI  2. deploy RamenApp-dev  3. smoke test.
-# Prod (step 17) will be a later job here that waits for my approval.
+# Deploy: runs on every push to main, which means every merged PR.
+# 1. the same checks as CI  2. deploy RamenApp-dev + smoke test (step 16)
+# 3. wait for my approval, then deploy RamenApp-prod + smoke test (step 17).
 name: Deploy
 
 on:
   push:
     branches: [main]
   # Adds a "Run workflow" button (and `gh workflow run deploy.yml`) to
-  # redeploy main by hand, e.g. after dev was changed or deleted.
+  # redeploy main by hand. Prod still waits for approval (Reject to skip it).
   workflow_dispatch:
 
 # The default for every job: the token can only read the repo.
 permissions:
   contents: read
 
-# Only one deploy at a time. A newer run waits (it never stops a deploy
-# that is running), and if several are waiting, only the newest one stays.
-concurrency:
-  group: deploy-dev
-  cancel-in-progress: false
+# No workflow-level concurrency any more: a prod job waiting for approval
+# would hold it and block dev. Each deploy job has its own lock instead
+# (deploy-dev / deploy-prod, in deploy-stage.yml).
 
 jobs:
   # 1. Run ci.yml exactly as it runs on a PR (one list of checks to maintain).
@@ -28,76 +26,26 @@ jobs:
     # form isn't understood by actionlint yet, so zizmor's hint is ignored.)
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
 
-  # 2 + 3. Deploy dev, then check that it answers.
+  # 2. Deploy dev, then check that it answers.
   deploy-dev:
     name: Deploy dev
     needs: checks # only starts if every check passed
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    # The GitHub environment: its rules are checked before the job starts
-    # (branch main only), it unlocks the dev secrets, and it puts
-    # "environment:dev" in the OIDC token, which the AWS role trusts.
-    environment:
-      name: dev
-      url: ${{ steps.outputs.outputs.web-url }}
+    uses: ./.github/workflows/deploy-stage.yml # zizmor: ignore[self-repository]
+    with:
+      stage: dev
+    # A called workflow can never get more permissions than its caller job.
     permissions:
       contents: read
-      id-token: write # lets this job ask GitHub for an OIDC token
-    env:
-      CDK_DISABLE_CLI_TELEMETRY: 'true'
-    steps:
-      - name: Check out the code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      id-token: write # deploy-stage.yml needs it for the OIDC token
 
-      - name: Set up Node.js (version from .nvmrc)
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci --no-audit --no-fund
-
-      # The stack uploads web/dist, so the web app must be built first.
-      - name: Build web
-        run: npm run build -w @ramen/web
-
-      # Swaps the OIDC token for temporary AWS keys of the dev deploy role
-      # (valid 1 hour). No AWS keys are stored in GitHub.
-      - name: Get AWS credentials (dev deploy role)
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
-        with:
-          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ca-central-1
-          role-session-name: ramen-deploy-dev-${{ github.run_id }}
-          mask-aws-account-id: true # show *** instead of the account id in the logs
-          retry-max-attempts: 3 # fail in seconds, not minutes, if the role refuses us
-
-      # Deploy only RamenApp-dev. Never --all: that would also deploy prod and
-      # the OIDC stack. The sender email comes from the dev environment secret
-      # through an env variable (never written straight into the command).
-      - name: Deploy RamenApp-dev
-        working-directory: infra
-        env:
-          SENDER_EMAIL: ${{ secrets.SES_SENDER_EMAIL }}
-        run: >-
-          npx cdk deploy RamenApp-dev
-          --exclusively
-          --require-approval never
-          --outputs-file cdk-outputs.json
-          -c "senderEmail=$SENDER_EMAIL"
-
-      - name: Read stack outputs
-        id: outputs
-        working-directory: infra
-        run: |
-          web_url=$(jq -r '."RamenApp-dev".WebUrl' cdk-outputs.json)
-          echo "web-url=$web_url" >> "$GITHUB_OUTPUT"
-          echo "Web app: $web_url"
-
-      - name: Smoke test (/health and the web page)
-        timeout-minutes: 5
-        working-directory: infra
-        run: npm run smoke -- cdk-outputs.json RamenApp-dev dev
+  # 3. Prod: only after dev and its smoke test passed, and only after
+  #    my approval (the prod environment has me as required reviewer).
+  deploy-prod:
+    name: Deploy prod
+    needs: deploy-dev
+    uses: ./.github/workflows/deploy-stage.yml # zizmor: ignore[self-repository]
+    with:
+      stage: prod
+    permissions:
+      contents: read
+      id-token: write # deploy-stage.yml needs it for the OIDC token

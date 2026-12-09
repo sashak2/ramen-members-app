@@ -1,0 +1,117 @@
+# Deploy one stage (dev or prod) of RamenApp, then smoke-test it (step 17).
+# A reusable workflow: deploy.yml calls it twice (dev, then prod), so both
+# stages always run exactly the same steps.
+name: Deploy stage
+
+on:
+  workflow_call:
+    inputs:
+      stage:
+        description: The stage to deploy, dev or prod (also the GitHub environment name)
+        required: true
+        type: string
+
+# The default for every job: the token can only read the repo.
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-24.04
+    # Counts only after approval. 40 (not 30): the first prod deploy also
+    # creates a CloudFront distribution, which takes longer than an update.
+    timeout-minutes: 40
+    # One deploy per stage at a time. This is on the job (not the workflow),
+    # so a prod deploy waiting for my approval never blocks dev deploys.
+    # A newer run waits; if several wait, only the newest stays.
+    concurrency:
+      group: deploy-${{ inputs.stage }}
+      cancel-in-progress: false
+    # The GitHub environment: its rules are checked before the job starts
+    # (main only; prod also waits for my approval), it unlocks that stage's
+    # secrets, and it puts "environment:<stage>" in the OIDC token.
+    environment:
+      name: ${{ inputs.stage }}
+      url: ${{ steps.outputs.outputs.web-url }}
+    permissions:
+      contents: read
+      id-token: write # lets this job ask GitHub for an OIDC token
+    env:
+      CDK_DISABLE_CLI_TELEMETRY: 'true'
+      STAGE: ${{ inputs.stage }}
+      STACK: RamenApp-${{ inputs.stage }}
+    steps:
+      # Only the newest commit on main may be deployed. An older run (for
+      # example one that waited for approval while newer merges arrived)
+      # stops here, so it can never put old code over newer code.
+      # To go back to an older version, revert the PR instead (see docs).
+      - name: Check this is the newest commit on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$newest" != "$GITHUB_SHA" ]; then
+            echo "::error::main is now at ${newest:0:7}, so this run (${GITHUB_SHA:0:7}) won't deploy. Use the newest run."
+            exit 1
+          fi
+          echo "OK: ${GITHUB_SHA:0:7} is the newest commit on main"
+
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js (version from .nvmrc)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      # The stack uploads web/dist, so the web app must be built first.
+      # Each stage builds from the same commit and lock file.
+      - name: Build web
+        run: npm run build -w @ramen/web
+
+      # Swaps the OIDC token for temporary AWS keys of this stage's deploy
+      # role (valid 1 hour). No AWS keys are stored in GitHub.
+      - name: Get AWS credentials (deploy role for this stage)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ca-central-1
+          role-session-name: ramen-deploy-${{ inputs.stage }}-${{ github.run_id }}
+          mask-aws-account-id: true # show *** instead of the account id in the logs
+          retry-max-attempts: 3 # fail in seconds, not minutes, if the role refuses us
+
+      # Deploy only this stage's stack. Never --all: that would also deploy
+      # the other stage and the OIDC stack. The sender email comes from this
+      # environment's secret through an env variable (never written straight
+      # into the command).
+      - name: Deploy the stack
+        working-directory: infra
+        env:
+          SENDER_EMAIL: ${{ secrets.SES_SENDER_EMAIL }}
+        run: >-
+          npx cdk deploy "$STACK"
+          --exclusively
+          --require-approval never
+          --outputs-file cdk-outputs.json
+          -c "senderEmail=$SENDER_EMAIL"
+
+      - name: Read stack outputs
+        id: outputs
+        working-directory: infra
+        run: |
+          web_url=$(jq -r --arg stack "$STACK" '.[$stack].WebUrl' cdk-outputs.json)
+          echo "web-url=$web_url" >> "$GITHUB_OUTPUT"
+          echo "Web app: $web_url"
+          echo "Deployed ${GITHUB_SHA:0:7} to **$STAGE**: $web_url" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke test (/health and the web page)
+        timeout-minutes: 5
+        working-directory: infra
+        run: npm run smoke -- cdk-outputs.json "$STACK" "$STAGE"
