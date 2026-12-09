@@ -8,7 +8,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "pretest": "npm run build -w @ramen/web",
-    "smoke": "tsx scripts/smoke-test.ts"
+    "smoke": "tsx scripts/smoke-test.ts",
+    "privacy-check": "tsx scripts/privacy-check.ts"
   },
   "dependencies": {
     "aws-cdk-lib": "^2.278.0",

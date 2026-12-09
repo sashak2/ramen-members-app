@@ -22,7 +22,8 @@ export class Auth extends Construct {
     super(scope, id);
     const isProd = props.stage === 'prod';
 
-    // 1. The user pool: one user per email address, login with a 6-digit email code.
+    // 1. The user pool: one user per email address, login with an email code
+    //    (8 digits; the sign-up confirmation code has 6).
     this.userPool = new cognito.UserPool(this, 'UserPool', {
       featurePlan: cognito.FeaturePlan.ESSENTIALS,
       selfSignUpEnabled: true,

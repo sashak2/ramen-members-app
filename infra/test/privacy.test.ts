@@ -42,6 +42,35 @@ describe.each(STAGES)('privacy rules (%s)', (stage) => {
     }
   });
 
+  it('asks members for their email only (no name, phone or birthday)', () => {
+    const [pool] = Object.values(
+      template.findResources('AWS::Cognito::UserPool'),
+    );
+    // Schema = the user attributes this pool defines: the email and our own id.
+    const names = pool.Properties.Schema.map(
+      (attribute: { Name: string }) => attribute.Name,
+    );
+    expect(names.sort()).toEqual(['email', 'userId']);
+  });
+
+  it('sends login emails through SES in Canada (ca-central-1)', () => {
+    const [pool] = Object.values(
+      template.findResources('AWS::Cognito::UserPool'),
+    );
+    expect(
+      JSON.stringify(pool.Properties.EmailConfiguration.SourceArn),
+    ).toContain(':ses:ca-central-1:');
+  });
+
+  it('puts no email address into any Lambda environment', () => {
+    const functions = template.findResources('AWS::Lambda::Function');
+    for (const fn of Object.values(functions)) {
+      expect(JSON.stringify(fn.Properties.Environment ?? {})).not.toContain(
+        '@',
+      );
+    }
+  });
+
   it('throttles the API', () => {
     template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
       StageName: '$default',
