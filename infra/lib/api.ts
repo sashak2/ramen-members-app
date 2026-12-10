@@ -4,6 +4,8 @@ import * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpUserPoolAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs';
 import * as logs from 'aws-cdk-lib/aws-logs';
@@ -19,6 +21,8 @@ export interface ApiProps {
   webClient: cognito.IUserPoolClient;
   /** The web app's address (CloudFront), the only site allowed to call the API. */
   webUrl: string;
+  /** The RamenApp table (cards, rewards, CONFIG, branches…). */
+  appTable: dynamodb.ITable;
 }
 
 // The Vite dev server on the laptop (M5+). Only the dev API allows it.
@@ -39,6 +43,21 @@ export class Api extends Construct {
     const healthFn = this.lambdaFunction('Health', 'health.ts');
     const memberFn = this.lambdaFunction('MemberApi', 'member.ts');
     const staffFn = this.lambdaFunction('StaffApi', 'staff.ts');
+
+    // Both API functions read the RamenApp table (M4.4). Least privilege:
+    // only GetItem (one item by key) and Query (one member's items), only on
+    // this table. Not grantReadData(): it also allows Scan (read the WHOLE
+    // table) and stream reads, which we never need. Writes come in M10
+    // (staff only); the member API stays read-only.
+    for (const fn of [memberFn, staffFn]) {
+      fn.addEnvironment('APP_TABLE', props.appTable.tableName);
+      fn.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ['dynamodb:GetItem', 'dynamodb:Query'],
+          resources: [props.appTable.tableArn],
+        }),
+      );
+    }
 
     // No default stage: we create our own below, with throttling.
     const httpApi = new apigw.HttpApi(this, 'HttpApi', {
