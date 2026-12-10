@@ -58,17 +58,39 @@ async function main(): Promise<void> {
   }
 
   // 1. The API: GET /health must answer {"status":"ok","stage":"<stage>"}.
+  //    M4.6: and Lambda's Node.js must know BC's permanent UTC-7 (tz 2026b+).
   await retry('GET /health', async () => {
     const body = (await (await get(`${apiUrl}health`)).json()) as {
       status?: string;
       stage?: string;
+      tzData?: string;
+      bcPermanentTime?: boolean;
     };
     if (body.status !== 'ok' || body.stage !== stage) {
       throw new Error(`unexpected body ${JSON.stringify(body)}`);
     }
+    if (body.bcPermanentTime !== true) {
+      throw new Error(
+        `Lambda's time zone data (${body.tzData}) doesn't know BC's UTC-7 rule (needs 2026b+)`,
+      );
+    }
+    console.log(`     Lambda time zone data: ${body.tzData}`);
   });
 
-  // 2. The web app: CloudFront must serve the index.html we just built.
+  // 2. The member and staff routes must refuse a call with no token (M4.2).
+  //    API Gateway answers 401 itself, so this proves the authorizer is on.
+  for (const route of ['me/ping', 'staff/ping']) {
+    await retry(`GET /${route} without a token is refused`, async () => {
+      const response = await fetch(`${apiUrl}${route}`, {
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (response.status !== 401) {
+        throw new Error(`answered ${response.status}, expected 401`);
+      }
+    });
+  }
+
+  // 3. The web app: CloudFront must serve the index.html we just built.
   //    Comparing with web/dist/index.html proves the new version is live
   //    (it names the new JavaScript file, whose name changes with the code).
   const builtIndex = await readFile(
