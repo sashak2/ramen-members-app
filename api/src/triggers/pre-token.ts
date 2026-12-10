@@ -4,10 +4,14 @@ import {
 } from '@aws-sdk/client-cognito-identity-provider';
 import type { PreTokenGenerationV2TriggerEvent } from 'aws-lambda';
 import { ulid } from 'ulid';
+import { createLogger } from '../lib/log';
 
 // Cognito runs this function every time it creates tokens (sign-in and refresh).
 // 1. If the user has no custom:userId yet, it makes one (a ULID) and saves it on the user.
 // 2. It adds the id to the access token as the "userId" claim, so the API can read it.
+
+// The safe logger removes emails and tokens from every line (privacy plan).
+const log = createLogger({ fn: 'pre-token' });
 
 /** Saves a new user id on a Cognito user. Passed in, so tests can use a fake one. */
 export type SaveUserId = (
@@ -26,13 +30,7 @@ export async function addUserId(
   if (!userId) {
     userId = newId();
     await saveUserId(event.userPoolId, event.userName, userId);
-    // Never log the email or the tokens (privacy plan).
-    console.log(
-      JSON.stringify({
-        message: 'userId created',
-        triggerSource: event.triggerSource,
-      }),
-    );
+    log.info('userId created', { triggerSource: event.triggerSource });
   }
 
   event.response = {
