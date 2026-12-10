@@ -5,10 +5,15 @@ import {
 import type { PreTokenGenerationV2TriggerEvent } from 'aws-lambda';
 import { ulid } from 'ulid';
 import { createLogger } from '../lib/log';
+import { scopesForGroups } from '../lib/scopes';
 
 // Cognito runs this function every time it creates tokens (sign-in and refresh).
 // 1. If the user has no custom:userId yet, it makes one (a ULID) and saves it on the user.
 // 2. It adds the id to the access token as the "userId" claim, so the API can read it.
+// 3. It adds a scope for each group (staff → "ramen/staff"), so API Gateway
+//    can check the group itself (M4.3). Groups are read on every sign-in and
+//    refresh, so removing someone from "staff" takes effect within 1 hour
+//    (the access token's lifetime).
 
 // The safe logger removes emails and tokens from every line (privacy plan).
 const log = createLogger({ fn: 'pre-token' });
@@ -33,9 +38,18 @@ export async function addUserId(
     log.info('userId created', { triggerSource: event.triggerSource });
   }
 
+  // The groups the user is in right now (an empty list for members).
+  const groups = event.request.groupConfiguration?.groupsToOverride ?? [];
+  const scopes = scopesForGroups(groups);
+
   event.response = {
     claimsAndScopeOverrideDetails: {
-      accessTokenGeneration: { claimsToAddOrOverride: { userId } },
+      accessTokenGeneration: {
+        claimsToAddOrOverride: { userId },
+        // Spread a {...} only when there is something to add, so a member's
+        // response has no scopesToAdd field at all.
+        ...(scopes.length > 0 ? { scopesToAdd: scopes } : {}),
+      },
     },
   };
   return event;

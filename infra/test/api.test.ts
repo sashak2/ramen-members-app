@@ -1,6 +1,7 @@
 import { App } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
+import { STAFF_SCOPE } from '../../api/src/lib/scopes';
 import { LOCAL_DEV_ORIGIN } from '../lib/api';
 import { STAGES, Stage } from '../lib/config';
 import { RamenAppStack } from '../lib/ramen-app-stack';
@@ -58,6 +59,19 @@ describe.each(STAGES)('API (%s)', (stage) => {
       const key = route.Properties.RouteKey;
       const type = route.Properties.AuthorizationType ?? 'NONE';
       expect(type, String(key)).toBe(key === 'GET /health' ? 'NONE' : 'JWT');
+    }
+  });
+
+  it('requires the staff scope on every /staff route, and no scope elsewhere', () => {
+    for (const route of routes) {
+      const key = String(route.Properties.RouteKey);
+      const scopes = route.Properties.AuthorizationScopes;
+      if (key.includes(' /staff/')) {
+        expect(scopes, key).toStrictEqual([STAFF_SCOPE]);
+      } else {
+        // Members have no scope: requiring one would lock them out.
+        expect(scopes, key).toBeUndefined();
+      }
     }
   });
 

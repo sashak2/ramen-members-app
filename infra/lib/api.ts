@@ -8,6 +8,7 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import { Construct } from 'constructs';
+import { STAFF_SCOPE } from '../../api/src/lib/scopes';
 import { Stage } from './config';
 
 export interface ApiProps {
@@ -26,7 +27,7 @@ export const LOCAL_DEV_ORIGIN = 'http://localhost:5173';
 // The HTTP API and its Lambda functions:
 //   GET /health      no sign-in (smoke test)
 //   /me/...          any signed-in member  → member function
-//   /staff/...       staff group only      → staff function
+//   /staff/...       staff group only (scope ramen/staff) → staff function
 export class Api extends Construct {
   public readonly url: string;
   private readonly stage: Stage;
@@ -90,6 +91,10 @@ export class Api extends Construct {
       methods: [apigw.HttpMethod.GET],
       integration: staff,
       authorizer,
+      // API Gateway also checks the group (M4.3): the token's "scope" claim
+      // must contain ramen/staff, which only staff tokens have. A member
+      // gets 403 from API Gateway; the function checks the group again.
+      authorizationScopes: [STAFF_SCOPE],
     });
 
     // "$default" stage = the API's main URL, with no "/dev" in the path.

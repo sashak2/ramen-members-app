@@ -54,7 +54,7 @@ export function createApiHandler(options: ApiOptions) {
       return apiError(401, 'UNAUTHORIZED');
     }
 
-    // Checked here AND in API Gateway (M4.3): if one check is ever
+    // Checked here AND in API Gateway (scope ramen/staff): if one check is ever
     // misconfigured, the other still stops a member from using staff routes.
     if (options.requireGroup && !caller.groups.includes(options.requireGroup)) {
       log.warn('rejected: not in group', { group: options.requireGroup });
