@@ -30,13 +30,7 @@ export class RamenAppStack extends Stack {
     new CfnOutput(this, 'AppTableName', { value: data.appTable.tableName });
     new CfnOutput(this, 'LogTableName', { value: data.logTable.tableName });
 
-    const api = new Api(this, 'Api', { stage: props.stage });
-    new CfnOutput(this, 'ApiUrl', { value: api.url });
-
-    const web = new Web(this, 'Web', { stage: props.stage });
-    new CfnOutput(this, 'WebUrl', { value: web.url });
-    new CfnOutput(this, 'WebDistributionId', { value: web.distributionId });
-
+    // Order matters: the API needs the user pool and the web address.
     const auth = new Auth(this, 'Auth', {
       stage: props.stage,
       senderEmail: props.senderEmail,
@@ -45,5 +39,17 @@ export class RamenAppStack extends Stack {
     new CfnOutput(this, 'UserPoolClientId', {
       value: auth.webClient.userPoolClientId,
     });
+
+    const web = new Web(this, 'Web', { stage: props.stage });
+    new CfnOutput(this, 'WebUrl', { value: web.url });
+    new CfnOutput(this, 'WebDistributionId', { value: web.distributionId });
+
+    const api = new Api(this, 'Api', {
+      stage: props.stage,
+      userPool: auth.userPool,
+      webClient: auth.webClient,
+      webUrl: web.url,
+    });
+    new CfnOutput(this, 'ApiUrl', { value: api.url });
   }
 }
