@@ -1,9 +1,12 @@
 // Smoke test (step 16): after a deploy, check that the app really answers.
+// Checks: /health, 401 without a token (M4.6), index.html, /config.json (M5.1).
 // Usage: npm run smoke -w @ramen/infra -- <outputs-file> <stack-name> <stage>
 // Example (in infra/): npm run smoke -- cdk-outputs.json RamenApp-dev dev
 // It needs no AWS access: it only reads the outputs file and calls public URLs.
 import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
+import { parseWebAppConfig } from '../../web/src/config';
+import { REGION } from '../lib/config';
 
 const [outputsFile, stackName, stage] = process.argv.slice(2);
 if (!outputsFile || !stackName || !stage) {
@@ -51,9 +54,11 @@ async function main(): Promise<void> {
   const stackOutputs = outputs[stackName];
   const apiUrl = stackOutputs?.ApiUrl; // ends with "/"
   const webUrl = stackOutputs?.WebUrl; // no "/" at the end
-  if (!apiUrl || !webUrl) {
+  const userPoolId = stackOutputs?.UserPoolId;
+  const userPoolClientId = stackOutputs?.UserPoolClientId;
+  if (!apiUrl || !webUrl || !userPoolId || !userPoolClientId) {
     throw new Error(
-      `ApiUrl or WebUrl missing for ${stackName} in ${outputsFile}`,
+      `ApiUrl, WebUrl, UserPoolId or UserPoolClientId missing for ${stackName} in ${outputsFile}`,
     );
   }
 
@@ -106,6 +111,34 @@ async function main(): Promise<void> {
     }
     if ((await response.text()) !== builtIndex) {
       throw new Error('served index.html is not the one in web/dist');
+    }
+  });
+
+  // 4. M5.1: /config.json must be real JSON (not the index.html fallback),
+  //    never cached without asking, and point at THIS stack's pool and API.
+  await retry("GET /config.json (this stack's pool and API)", async () => {
+    const response = await get(`${webUrl}/config.json`);
+    const type = response.headers.get('content-type') ?? '';
+    if (!type.startsWith('application/json')) {
+      throw new Error(`content-type is ${type}`);
+    }
+    const cacheControl = response.headers.get('cache-control') ?? '';
+    if (!cacheControl.includes('no-cache')) {
+      throw new Error(`cache-control is "${cacheControl}", expected no-cache`);
+    }
+    // The same check the app runs, then compare with the stack's outputs.
+    const config = parseWebAppConfig(await response.json());
+    const expected = {
+      stage,
+      region: REGION,
+      userPoolId,
+      userPoolClientId,
+      apiUrl,
+    };
+    if (JSON.stringify(config) !== JSON.stringify(expected)) {
+      throw new Error(
+        `config.json is ${JSON.stringify(config)}, expected ${JSON.stringify(expected)}`,
+      );
     }
   });
 
