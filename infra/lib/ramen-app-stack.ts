@@ -3,6 +3,7 @@ import { CfnOutput, Stack, StackProps } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import { Stage } from './config';
 import { Data } from './data';
+import { Seed } from './seed';
 import { Web } from './web';
 import { Auth } from './auth';
 
@@ -29,6 +30,9 @@ export class RamenAppStack extends Stack {
     // Show the generated table names after "cdk deploy".
     new CfnOutput(this, 'AppTableName', { value: data.appTable.tableName });
     new CfnOutput(this, 'LogTableName', { value: data.logTable.tableName });
+
+    // M4.5: CONFIG / RULES and the made-up branches, filled in on every deploy.
+    new Seed(this, 'Seed', { appTable: data.appTable });
 
     // Order matters: the API needs the user pool and the web address.
     const auth = new Auth(this, 'Auth', {
