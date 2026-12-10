@@ -45,6 +45,12 @@ export default defineConfig({
     localConfig(),
     VitePWA({
       registerType: 'autoUpdate',
+      workbox: {
+        // The service worker answers page loads ("navigations") with the
+        // app's index.html. Opening /config.json in a tab is a navigation
+        // too, so leave that one to the network: the real file is shown.
+        navigateFallbackDenylist: [/^\/config\.json$/],
+      },
       manifest: {
         name: 'Ramen Shop Members',
         short_name: 'Ramen',

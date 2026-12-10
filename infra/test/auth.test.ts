@@ -57,6 +57,11 @@ describe.each(STAGES)('auth (%s)', (stage) => {
     expect(client.Properties.PreventUserExistenceErrors).toBe('ENABLED');
   });
 
+  it('gives users 15 minutes to type the email code (M5.2)', () => {
+    // AuthSessionValidity is in minutes; Cognito's default would be 3.
+    expect(client.Properties.AuthSessionValidity).toBe(15);
+  });
+
   it('has a "staff" group', () => {
     template.hasResourceProperties('AWS::Cognito::UserPoolGroup', {
       GroupName: 'staff',

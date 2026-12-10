@@ -1,3 +1,5 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
@@ -83,5 +85,24 @@ describe.each(STAGES)('web (%s)', (stage) => {
 
   it('outputs the web address', () => {
     template.hasOutput('WebUrl', {});
+  });
+});
+
+// M5.2: the built service worker (web/dist/sw.js, made by "npm run build -w
+// @ramen/web", which infra's pretest runs) must not answer /config.json with
+// index.html when someone opens it in a tab. Not per stage: one build for both.
+describe('web service worker', () => {
+  const sw = fs.readFileSync(
+    path.join(__dirname, '../../web/dist/sw.js'),
+    'utf8',
+  );
+
+  it('answers page loads with index.html, except /config.json', () => {
+    // The minified rule looks like:
+    // NavigationRoute(e.createHandlerBoundToURL("index.html"),{denylist:[/^\/config\.json$/]})
+    // String.raw keeps the backslashes as they are, so the text below is
+    // exactly what sw.js contains.
+    expect(sw).toContain('createHandlerBoundToURL("index.html")');
+    expect(sw).toContain(String.raw`{denylist:[/^\/config\.json$/]}`);
   });
 });
