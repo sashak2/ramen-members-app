@@ -10,3 +10,5 @@ coverage/
 !.vscode/settings.json
 !.vscode/extensions.json
 cdk-outputs.json
+# M5.1: the dev stack's web settings for "npm run dev" (made by dev-web-config)
+web/config.local.json

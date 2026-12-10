@@ -1,10 +1,48 @@
-import { defineConfig } from 'vite';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { CONFIG_PATH } from './src/config';
+
+// M5.1: on the laptop, the dev server answers /config.json with
+// web/config.local.json (made by "npm run dev-web-config -w @ramen/infra").
+// The file is git-ignored and never part of a build: deployed apps get
+// their config.json from CDK.
+const LOCAL_CONFIG = fileURLToPath(
+  new URL('./config.local.json', import.meta.url),
+);
+
+function localConfig(): Plugin {
+  return {
+    name: 'ramen-local-config',
+    apply: 'serve', // only for "vite" (dev server), not for "vite build"
+    configureServer(server) {
+      server.middlewares.use(CONFIG_PATH, (_req, res) => {
+        // Read the file on every request, so a new one is used without a restart.
+        readFile(LOCAL_CONFIG, 'utf8').then(
+          (text) => {
+            res.setHeader('content-type', 'application/json');
+            res.setHeader('cache-control', 'no-cache');
+            res.end(text);
+          },
+          () => {
+            res.statusCode = 404;
+            res.setHeader('content-type', 'text/plain');
+            res.end(
+              'No web/config.local.json. Run: npm run dev-web-config -w @ramen/infra',
+            );
+          },
+        );
+      });
+    },
+  };
+}
 
 export default defineConfig({
   plugins: [
     react(),
+    localConfig(),
     VitePWA({
       registerType: 'autoUpdate',
       manifest: {

@@ -1,7 +1,7 @@
 import { Api } from './api';
 import { CfnOutput, Stack, StackProps } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
-import { Stage } from './config';
+import { REGION, Stage } from './config';
 import { Data } from './data';
 import { Seed } from './seed';
 import { Web } from './web';
@@ -56,5 +56,14 @@ export class RamenAppStack extends Stack {
       appTable: data.appTable,
     });
     new CfnOutput(this, 'ApiUrl', { value: api.url });
+
+    // M5.1: upload the web app with /config.json, now that every value exists.
+    web.deployApp({
+      stage: props.stage,
+      region: REGION,
+      userPoolId: auth.userPool.userPoolId,
+      userPoolClientId: auth.webClient.userPoolClientId,
+      apiUrl: api.url,
+    });
   }
 }

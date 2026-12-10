@@ -56,6 +56,10 @@ jobs:
       - name: Test api
         run: npm test -w @ramen/api
 
+      # M5.1: the web app's own tests (config.json checks; screens from M5.3).
+      - name: Test web
+        run: npm test -w @ramen/web
+
       - name: Build web
         run: npm run build -w @ramen/web
 
