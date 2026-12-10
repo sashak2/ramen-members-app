@@ -72,6 +72,10 @@ export class Auth extends Construct {
       accessTokenValidity: Duration.hours(1),
       idTokenValidity: Duration.hours(1),
       refreshTokenValidity: Duration.days(30),
+      // M5.2: time to finish a sign-in step, e.g. to type the email code
+      // (AWS default 3 minutes, allowed 3 to 15). Codes can land in the spam
+      // folder (gmail.com sender, no DKIM), and 3 minutes was too tight.
+      authSessionValidity: Duration.minutes(15),
       readAttributes: new cognito.ClientAttributes()
         .withStandardAttributes({ email: true, emailVerified: true })
         .withCustomAttributes('userId'),
