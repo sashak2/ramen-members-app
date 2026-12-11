@@ -1,22 +1,241 @@
-body {
-  margin: 0;
-  font-family: system-ui, sans-serif;
-  background: #fff;
-  color: #1f2937;
+/* Colours and sizes from the App screens design (v1).
+   System fonts only: web fonts from Google would tell Google about every
+   visit (privacy plan: no third-party trackers). */
+:root {
+  --red: #b3261e;
+  --red-dark: #8c1d17;
+  --ink: #1a1a1a;
+  --muted: #5c5a57;
+  --line: #c9c5bf;
+  --paper: #f5f3f0;
+  --amber: #c98a12;
 }
 
-main {
-  max-width: 32rem;
+body {
+  margin: 0;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    sans-serif;
+  background: #fff;
+  color: var(--ink);
+}
+
+.screen {
+  max-width: 26rem;
   margin: 0 auto;
-  padding: 3rem 1.5rem;
-  text-align: center;
+  padding: 3rem 1.75rem 2rem;
+  box-sizing: border-box;
 }
 
 h1 {
-  color: #b91c1c;
+  font-size: 2rem;
+  line-height: 1.15;
+  font-weight: 900;
+  margin: 2.5rem 0 0.75rem;
 }
 
-.note {
+.screen > h1:first-child {
+  margin-top: 0;
+}
+
+.lead,
+.note,
+.hint {
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.lead strong {
+  color: var(--ink);
+}
+
+.note,
+.hint {
   font-size: 0.875rem;
-  color: #6b7280;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.brand div {
+  display: flex;
+  flex-direction: column;
+}
+
+.brand-name {
+  font-weight: 900;
+  font-size: 1.25rem;
+  letter-spacing: 0.04em;
+}
+
+.brand-sub {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 2rem;
+}
+
+label {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+input {
+  height: 3.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  padding: 0 1rem;
+  font: inherit;
+  font-size: 1rem;
+}
+
+input:focus,
+button:focus-visible {
+  outline: 2px solid var(--red);
+  outline-offset: 1px;
+}
+
+input.code {
+  height: 3.5rem;
+  font-size: 1.5rem;
+  letter-spacing: 0.4em;
+  text-align: center;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+button.primary {
+  height: 3.25rem;
+  margin-top: 0.5rem;
+  border: 0;
+  border-radius: 0.75rem;
+  background: var(--red);
+  color: #fff;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--red-dark);
+}
+
+button.quiet {
+  height: 2.75rem;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+button.link {
+  align-self: flex-start;
+  min-height: 2rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--red);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.privacy-note {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin-top: 0.5rem;
+  padding: 0.75rem 0.875rem;
+  background: var(--paper);
+  border-radius: 0.75rem;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.demo-note {
+  margin-top: 0.25rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #3d3b38;
+}
+
+.message {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  margin-top: 1.25rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: 0.875rem;
+  border: 1.5px solid var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.message strong {
+  font-size: 0.875rem;
+}
+
+.message.error {
+  border-color: var(--red);
+}
+
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(26, 26, 26, 0.45);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.sheet {
+  max-width: 26rem;
+  width: 100%;
+  margin: 0 auto;
+  max-height: 90vh;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 1.5rem 1.5rem 2rem;
+  background: #fff;
+  border-radius: 1.5rem 1.5rem 0 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: #3d3b38;
+}
+
+.sheet h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.375rem;
+  color: var(--ink);
+}
+
+.sheet p {
+  margin: 0 0 0.625rem;
+}
+
+.sheet strong {
+  color: var(--ink);
+}
+
+.sheet button.primary,
+button.wide {
+  width: 100%;
 }

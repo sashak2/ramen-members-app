@@ -1,65 +1,76 @@
 import { useEffect, useState } from 'react';
+import { configureAuth, isSignedIn } from './auth/sign-in';
 import { loadWebAppConfig, WebAppConfig } from './config';
+import { SignedInScreen } from './screens/SignedInScreen';
+import { SignInScreen } from './screens/SignInScreen';
 
-// What the app knows about its settings right now. A "discriminated union"
-// (like the domain code's results): "status" says which of the three it is,
-// and TypeScript only lets us read "config" when the status is 'ready'.
-type ConfigState =
+// What the app knows right now. A "discriminated union": "status" says which
+// case it is, and TypeScript only lets us read "config" when it exists.
+type AppState =
   | { status: 'loading' }
-  | { status: 'ready'; config: WebAppConfig }
-  | { status: 'error' };
+  | { status: 'error' }
+  | { status: 'signedOut'; config: WebAppConfig }
+  | { status: 'signedIn'; config: WebAppConfig };
 
 export function App() {
-  // useState keeps a value between renders; calling setState re-renders the app.
-  const [state, setState] = useState<ConfigState>({ status: 'loading' });
+  const [state, setState] = useState<AppState>({ status: 'loading' });
 
-  // useEffect runs after the first render: a good place to start a download.
+  // On start: load /config.json (M5.1), point Amplify at our user pool, and
+  // ask Amplify whether this phone already has a signed-in member.
   useEffect(() => {
-    // In development React's StrictMode runs effects twice on purpose; the
-    // "active" flag makes sure an old run can't set the state after cleanup.
+    // StrictMode runs effects twice in dev; "active" stops the old run.
     let active = true;
-    loadWebAppConfig()
-      .then((config) => {
-        if (active) setState({ status: 'ready', config });
-      })
-      .catch((error: unknown) => {
-        // The details go to the browser console only (they hold no personal data).
-        console.error(error);
-        if (active) setState({ status: 'error' });
-      });
-    // The function we return is the "cleanup": React calls it when the
-    // component goes away (or before the effect runs again).
+    async function start() {
+      const config = await loadWebAppConfig();
+      configureAuth(config);
+      const signedIn = await isSignedIn();
+      if (active) {
+        setState({ status: signedIn ? 'signedIn' : 'signedOut', config });
+      }
+    }
+    start().catch((error: unknown) => {
+      // The details go to the browser console only (no personal data in them).
+      console.error(error);
+      if (active) setState({ status: 'error' });
+    });
     return () => {
       active = false;
     };
-  }, []); // [] = run once, not after every render
+  }, []);
 
-  if (state.status === 'loading') {
-    return (
-      <main>
-        <p>Loading…</p>
-      </main>
-    );
+  switch (state.status) {
+    case 'loading':
+      return (
+        <main className="screen">
+          <p>Loading…</p>
+        </main>
+      );
+    case 'error':
+      return (
+        <main className="screen">
+          <h1>Ramen Shop</h1>
+          <p role="alert">
+            The app can't start right now. Please try again later.
+          </p>
+        </main>
+      );
+    case 'signedOut':
+      return (
+        <SignInScreen
+          stage={state.config.stage}
+          onSignedIn={() =>
+            setState({ status: 'signedIn', config: state.config })
+          }
+        />
+      );
+    case 'signedIn':
+      return (
+        <SignedInScreen
+          config={state.config}
+          onSignedOut={() =>
+            setState({ status: 'signedOut', config: state.config })
+          }
+        />
+      );
   }
-
-  if (state.status === 'error') {
-    return (
-      <main>
-        <h1>Ramen Shop</h1>
-        <p role="alert">
-          The app can't start right now. Please try again later.
-        </p>
-      </main>
-    );
-  }
-
-  return (
-    <main>
-      <h1>Hello from Ramen Shop 🍜</h1>
-      <p>Members app: coming soon.</p>
-      <p className="note">
-        Demo app{state.config.stage === 'dev' ? ' (dev)' : ''}: test data only.
-      </p>
-    </main>
-  );
 }

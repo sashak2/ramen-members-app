@@ -3,12 +3,14 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
-import { CONFIG_PATH } from './src/config';
 
 // M5.1: on the laptop, the dev server answers /config.json with
 // web/config.local.json (made by "npm run dev-web-config -w @ramen/infra").
 // The file is git-ignored and never part of a build: deployed apps get
 // their config.json from CDK.
+// Same address as CONFIG_PATH in src/config.ts. Written out here because
+// Vite's future config loader can't import ./src/config without an extension.
+const CONFIG_PATH = '/config.json';
 const LOCAL_CONFIG = fileURLToPath(
   new URL('./config.local.json', import.meta.url),
 );
