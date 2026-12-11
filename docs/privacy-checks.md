@@ -1,30 +1,35 @@
-# Privacy checks (step 18)
+# Privacy checks (step 18, web app rows added in M5.4)
 
 The privacy plan makes promises about the data the app keeps. This page lists
 where each promise is checked. There are three kinds of checks:
 
-- **Tests** (`npm test -w @ramen/infra`, also in CI on every PR): check the
-  CDK code before anything is deployed.
+- **Tests** (`npm test -w @ramen/infra` and `npm test -w @ramen/web`, also in
+  CI on every PR): check the CDK code and the web app before anything is
+  deployed.
 - **Live check** (`npm run privacy-check -w @ramen/infra -- <dev|prod>`): reads
   the deployed stack in AWS. It catches what tests can't see, such as a log
   group that a Lambda created by itself, or an email address that reached a
   log line. Read-only; it never prints personal data, only counts.
 - **By hand**: things only a person can judge.
 
-| Promise in the privacy plan                       | Tests                                           | Live check | By hand                              |
-| ------------------------------------------------- | ----------------------------------------------- | ---------- | ------------------------------------ |
-| Only the email is collected (no name, phone, ...) | `privacy.test.ts`                               | yes        | sign-up screen (MVP)                 |
-| Users store only email + our id                   | `auth.test.ts` (app can't write `userId`)       | yes        |                                      |
-| No email address in logs                          | `privacy.test.ts`, `api/test/pre-token.test.ts` | yes        |                                      |
-| Technical logs kept 30 days                       | `privacy.test.ts`                               | yes        |                                      |
-| Audit log 2 months, visits 30 days (TTL)          | `data.test.ts` (TTL on)                         | yes        | TTL values come with the MVP         |
-| Backups 35 days (point-in-time recovery)          | `data.test.ts`                                  | yes        |                                      |
-| No access logs (API, CloudFront, S3)              | `privacy.test.ts`, `web.test.ts`                | yes        |                                      |
-| Data stays in Canada (ca-central-1)               | `privacy.test.ts` (SES region)                  | yes        | CloudFront is global: app files only |
-| Web bucket private, HTTPS only                    | `web.test.ts`                                   | yes        |                                      |
-| API throttled                                     | `privacy.test.ts`                               | yes        |                                      |
-| Prod data can't be deleted by accident            | `data.test.ts`, `auth.test.ts`, `stack.test.ts` | yes        |                                      |
-| Delete my data, privacy notice, retention values  | come with the MVP                               |            | manager confirms (see plan)          |
+| Promise in the privacy plan                                 | Tests                                                                                     | Live check | By hand                                               |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ---------- | ----------------------------------------------------- |
+| Only the email is collected (no name, phone, ...)           | `privacy.test.ts`, `web/test/sign-in.test.ts` (sign-up sends only the email, no password) | yes        | log in screen asks only for the email                 |
+| Users store only email + our id                             | `auth.test.ts` (app can't write `userId`)                                                 | yes        |                                                       |
+| No email address in logs                                    | `privacy.test.ts`, `api/test/pre-token.test.ts`                                           | yes        |                                                       |
+| Technical logs kept 30 days                                 | `privacy.test.ts`                                                                         | yes        |                                                       |
+| Audit log 2 months, visits 30 days (TTL)                    | `data.test.ts` (TTL on)                                                                   | yes        | TTL values come with the MVP                          |
+| Backups 35 days (point-in-time recovery)                    | `data.test.ts`                                                                            | yes        |                                                       |
+| No access logs (API, CloudFront, S3)                        | `privacy.test.ts`, `web.test.ts`                                                          | yes        |                                                       |
+| Data stays in Canada (ca-central-1)                         | `privacy.test.ts` (SES region)                                                            | yes        | CloudFront is global: app files only                  |
+| Web bucket private, HTTPS only                              | `web.test.ts`                                                                             | yes        |                                                       |
+| API throttled                                               | `privacy.test.ts`                                                                         | yes        |                                                       |
+| Prod data can't be deleted by accident                      | `data.test.ts`, `auth.test.ts`, `stack.test.ts`                                           | yes        |                                                       |
+| Privacy notice before "Send me a code" + details            | `web/test/screens/SignInScreen.test.tsx`                                                  |            | manager confirms the text and the contact             |
+| Web app loads nothing from other sites (no fonts, trackers) | `privacy.test.ts` (built page + CSS)                                                      |            | DevTools → Network: only the app, Cognito and the API |
+| Sign out removes the login from the phone                   | `web/test/sign-in.test.ts`                                                                |            | DevTools → Application → Local Storage is empty       |
+| App screens and console never show tokens or error details  | `web/test/screens/*.test.tsx`                                                             |            | email shown masked (m•••@example.com)                 |
+| Delete my data, retention values                            | come with the MVP (M13)                                                                   |            | manager confirms (see plan)                           |
 
 ## Run the live check
 
@@ -37,6 +42,18 @@ npm run privacy-check -w @ramen/infra -- prod
 Each line says `PASS` or `FAIL`; the last line counts them. Exit code 0 means
 everything passed. Run it after a change to logging, Cognito or the tables,
 and before showing the app to anyone.
+
+## Check the web app by hand (M5.4)
+
+Open the app, press F12, then:
+
+- **Network** tab (tick "Preserve log"), sign in and out: every request goes
+  to the app's own `….cloudfront.net` address,
+  `cognito-idp.ca-central-1.amazonaws.com` or the API
+  (`….execute-api.ca-central-1.amazonaws.com`). Nothing else.
+- **Application → Local Storage**: `CognitoIdentityServiceProvider.…` keys
+  while signed in; none after Sign out.
+- **Console**: no email address and no token (`eyJ…`) in any line.
 
 ## Known limits
 
