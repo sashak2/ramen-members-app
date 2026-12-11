@@ -1,3 +1,5 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { App } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
@@ -79,5 +81,35 @@ describe.each(STAGES)('privacy rules (%s)', (stage) => {
         ThrottlingBurstLimit: 20,
       },
     });
+  });
+});
+
+// M5.4: the web app itself loads nothing from other sites: no web fonts, no
+// analytics or ad scripts, no images from elsewhere (each would tell that site
+// about every visit). Checks the BUILT app (infra's pretest builds web/dist).
+// The JavaScript is left out: Amplify builds the Cognito address at run time
+// and its error texts contain links, so DevTools → Network is the check for
+// what the code calls (see docs/privacy-checks.md).
+describe('web app privacy', () => {
+  const dist = path.join(__dirname, '../../web/dist');
+  const files = [
+    'index.html',
+    'manifest.webmanifest',
+    ...fs
+      .readdirSync(path.join(dist, 'assets'))
+      .filter((name) => name.endsWith('.css'))
+      .map((name) => `assets/${name}`),
+  ];
+
+  it.each(files)('%s loads nothing from another site', (file) => {
+    const text = fs.readFileSync(path.join(dist, file), 'utf8');
+    // "//host" also counts: it means "same protocol, other site".
+    expect(text).not.toMatch(/(https?:)?\/\/[a-z0-9-]+\.[a-z]/i);
+    expect(text).not.toMatch(/@import/i); // CSS pulling in other CSS
+  });
+
+  it('checks at least the page and one stylesheet', () => {
+    expect(files).toContain('index.html');
+    expect(files.some((file) => file.endsWith('.css'))).toBe(true);
   });
 });
