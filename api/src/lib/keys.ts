@@ -15,6 +15,9 @@ export interface Key {
 // Our ids: a ULID (26 letters and digits) and a short branch code like "br1".
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 const BRANCH_ID = /^[a-z0-9-]{1,20}$/;
+// A QR token's random id (M7): 12 random bytes written as 16 base64url
+// characters (letters, digits, "-" and "_"; never "#").
+const QR_TOKEN_ID = /^[A-Za-z0-9_-]{16}$/;
 
 function check(ok: boolean, what: string, value: string): void {
   // JSON.stringify shows the value in quotes, so empty text is visible too.
@@ -29,6 +32,11 @@ export function checkUserId(userId: string): string {
 export function checkBranchId(branchId: string): string {
   check(BRANCH_ID.test(branchId), 'branchId', branchId);
   return branchId;
+}
+
+export function checkQrTokenId(tokenId: string): string {
+  check(QR_TOKEN_ID.test(tokenId), 'QR token id', tokenId);
+  return tokenId;
 }
 
 // ----- RamenApp table -----
@@ -60,6 +68,14 @@ export function staffKey(userId: string): Key {
 
 export function branchKey(branchId: string): Key {
   return { PK: `BRANCH#${checkBranchId(branchId)}`, SK: 'PROFILE' };
+}
+
+/**
+ * The single-use guard for one QR token ("used tickets"): the staff scan
+ * (M9) writes it only if it doesn't exist yet, so a QR code works once.
+ */
+export function qrGuardKey(tokenId: string): Key {
+  return { PK: `QR#${checkQrTokenId(tokenId)}`, SK: 'QR' };
 }
 
 /** The shop's rules (one item). `as const` keeps the exact texts as types. */

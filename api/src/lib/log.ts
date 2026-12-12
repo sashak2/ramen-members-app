@@ -4,6 +4,7 @@
 //   1. a field whose NAME sounds secret (email, token, qr, …) → '[redacted]'
 //   2. anything that looks like an email address, in any text → '[email]'
 //   3. anything that looks like a sign-in token (a JWT) → '[token]'
+//   4. anything that looks like a member's QR code (M7, "rq1.…") → '[qr]'
 // Field values can only be simple values (text, numbers, true / false), so a
 // whole request or Cognito event can't be logged by accident: TypeScript
 // refuses to compile `log.info('x', { event })`.
@@ -37,9 +38,18 @@ const EMAIL_LIKE = /[^\s"'<>]*@[^\s"'<>]*/g;
 // (that's '{"' in base64). Cognito ID and access tokens look like this.
 const JWT_LIKE = /eyJ[\w-]*\.[\w-]*\.[\w-]*/g;
 
-/** Hides email addresses and tokens inside a piece of text. */
+// A member QR token (api/src/lib/qr-token.ts) starts with "rq1." and goes on
+// with letters, digits, "-", "_" and dots. Everything from "rq1." to the end
+// of that run is hidden, so a cut-off or changed token is hidden too.
+// "i" = any case, in case a scanner turns the text into capitals.
+const QR_LIKE = /rq1\.[\w.-]*/gi;
+
+/** Hides email addresses, sign-in tokens and QR tokens inside a piece of text. */
 export function redactText(text: string): string {
-  return text.replace(JWT_LIKE, '[token]').replace(EMAIL_LIKE, '[email]');
+  return text
+    .replace(JWT_LIKE, '[token]')
+    .replace(QR_LIKE, '[qr]')
+    .replace(EMAIL_LIKE, '[email]');
 }
 
 /** Returns a cleaned copy of the fields (the caller's object is not changed). */

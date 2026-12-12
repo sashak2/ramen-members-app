@@ -5,6 +5,7 @@ import {
   CONFIG_KEY,
   logKey,
   memberPk,
+  qrGuardKey,
   rewardKey,
   staffKey,
   visitKey,
@@ -32,6 +33,7 @@ describe('key builders (data model v1)', () => {
     ['staff', staffKey(USER), `STAFF#${USER}`, 'PROFILE'],
     ['branch', branchKey('br1'), 'BRANCH#br1', 'PROFILE'],
     ['config', CONFIG_KEY, 'CONFIG', 'RULES'],
+    ['QR guard', qrGuardKey('AQIDBAUGBwgJCgsM'), 'QR#AQIDBAUGBwgJCgsM', 'QR'],
     [
       'log row',
       logKey('2026-12-09', new Date('2026-12-10T03:55:54.123Z'), EVENT),
@@ -81,5 +83,15 @@ describe('key builders (data model v1)', () => {
     expect(() => logKey('2026-12-09', new Date(), 'abc')).toThrow(
       'Invalid eventId',
     );
+  });
+
+  it.each([
+    ['empty', ''],
+    ['too short', 'AQIDBAUGBwgJCgs'],
+    ['too long', 'AQIDBAUGBwgJCgsMA'],
+    ['with "#"', 'AQIDBAUGBwgJCg#M'],
+    ['with "=" padding', 'AQIDBAUGBwgJCg=='],
+  ])('rejects a QR token id that is %s', (_name, tokenId) => {
+    expect(() => qrGuardKey(tokenId)).toThrow('Invalid QR token id');
   });
 });
