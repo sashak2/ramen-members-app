@@ -48,6 +48,7 @@ describe.each(STAGES)('API (%s)', (stage) => {
     const keys = routes.map((route) => route.Properties.RouteKey).sort();
     expect(keys).toStrictEqual([
       'GET /health',
+      'GET /me/card',
       'GET /me/ping',
       'GET /staff/ping',
     ]);

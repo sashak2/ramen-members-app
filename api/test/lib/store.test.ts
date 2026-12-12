@@ -5,18 +5,35 @@ import {
   appTableName,
   createAppStore,
   dynamoGetItem,
+  dynamoQuery,
   type GetItem,
+  type QueryItems,
 } from '../../src/lib/store';
 
-// A fake table: items by "PK|SK". It records which keys were read.
+// A fake table: items by "PK|SK". It records which keys were read and which
+// queries were made, and answers a query like DynamoDB: same PK, SK prefix.
 function fakeTable(items: Record<string, Record<string, unknown>>) {
   const reads: { tableName: string; key: Key }[] = [];
+  const queries: { tableName: string; pk: string; skPrefix: string }[] = [];
   const getItem: GetItem = async (tableName, key) => {
     reads.push({ tableName, key });
     return items[`${key.PK}|${key.SK}`];
   };
-  return { getItem, reads };
+  const query: QueryItems = async (tableName, pk, skPrefix) => {
+    queries.push({ tableName, pk, skPrefix });
+    // Object.entries gives [key, value] pairs; keep the matching ones.
+    return Object.entries(items)
+      .filter(([k]) => {
+        const [itemPk, itemSk] = k.split('|');
+        return itemPk === pk && itemSk.startsWith(skPrefix);
+      })
+      .map(([k, item]) => ({ PK: pk, SK: k.split('|')[1], ...item }));
+  };
+  const store = (tableName = 't') => createAppStore(tableName, getItem, query);
+  return { getItem, query, reads, queries, store };
 }
+
+const MEMBER = '01JF0000000000000000000001';
 
 const CONFIG = {
   toppingAt: 5,
@@ -32,8 +49,8 @@ const CONFIG = {
 
 describe('createAppStore', () => {
   it('reads CONFIG / RULES from the right table and key', async () => {
-    const { getItem, reads } = fakeTable({ 'CONFIG|RULES': CONFIG });
-    const store = createAppStore('AppTable-test', getItem);
+    const { store: makeStore, reads } = fakeTable({ 'CONFIG|RULES': CONFIG });
+    const store = makeStore('AppTable-test');
 
     expect(await store.getShopConfig()).toStrictEqual(CONFIG);
     expect(reads).toStrictEqual([
@@ -42,12 +59,12 @@ describe('createAppStore', () => {
   });
 
   it('fails loudly when CONFIG is missing', async () => {
-    const store = createAppStore('t', fakeTable({}).getItem);
+    const store = fakeTable({}).store();
     await expect(store.getShopConfig()).rejects.toThrow('item is missing');
   });
 
   it('reads a branch', async () => {
-    const { getItem } = fakeTable({
+    const { store } = fakeTable({
       'BRANCH#br2|PROFILE': {
         branchId: 'br2',
         name: 'Branch 2',
@@ -55,29 +72,74 @@ describe('createAppStore', () => {
         active: false,
       },
     });
-    const branch = await createAppStore('t', getItem).getBranch('br2');
+    const branch = await store().getBranch('br2');
     expect(branch).toMatchObject({ branchId: 'br2', active: false });
   });
 
   it('checks the branch item (a broken one throws, never reaches a route)', async () => {
-    const { getItem } = fakeTable({
+    const { store } = fakeTable({
       'BRANCH#br3|PROFILE': { branchId: 'br3', name: 'Branch 3' }, // no timeZone, no active
     });
-    await expect(createAppStore('t', getItem).getBranch('br3')).rejects.toThrow(
-      'Invalid branch',
-    );
+    await expect(store().getBranch('br3')).rejects.toThrow('Invalid branch');
   });
 
   it('answers null for an unknown branch', async () => {
-    const store = createAppStore('t', fakeTable({}).getItem);
+    const store = fakeTable({}).store();
     expect(await store.getBranch('br9')).toBeNull();
   });
 
   it('never reads with a bad branch id', async () => {
-    const { getItem, reads } = fakeTable({});
-    const store = createAppStore('t', getItem);
-    await expect(store.getBranch('br1#X')).rejects.toThrow('Invalid branchId');
+    const { store, reads } = fakeTable({});
+    await expect(store().getBranch('br1#X')).rejects.toThrow(
+      'Invalid branchId',
+    );
     expect(reads).toHaveLength(0);
+  });
+
+  it("loads the member's card and rewards with ONE query on their own items", async () => {
+    const { store, queries, reads } = fakeTable({
+      [`MEMBER#${MEMBER}|CARD`]: {
+        cardNo: 1,
+        stamps: 5,
+        startedOn: '2026-12-01',
+        lastVisitOn: '2026-12-10',
+      },
+      [`MEMBER#${MEMBER}|CARD#REWARD#TOPPING`]: {
+        status: 'READY',
+        unlockedOn: '2026-12-10',
+      },
+      // Must NOT be part of the card: another member, and a visit record.
+      'MEMBER#01JF0000000000000000000009|CARD': {
+        cardNo: 7,
+        stamps: 9,
+        startedOn: '2026-01-01',
+      },
+      [`MEMBER#${MEMBER}|VISIT#2026-12-10`]: { kind: 'STAMP' },
+    });
+
+    expect(await store('AppTable-test').getCard(MEMBER)).toStrictEqual({
+      cardNo: 1,
+      stamps: 5,
+      startedOn: '2026-12-01',
+      lastVisitOn: '2026-12-10',
+      topping: { status: 'READY', unlockedOn: '2026-12-10' },
+    });
+    expect(queries).toStrictEqual([
+      { tableName: 'AppTable-test', pk: `MEMBER#${MEMBER}`, skPrefix: 'CARD' },
+    ]);
+    expect(reads).toHaveLength(0);
+  });
+
+  it('answers null for a member with no card yet', async () => {
+    expect(await fakeTable({}).store().getCard(MEMBER)).toBeNull();
+  });
+
+  it('never queries with a bad user id', async () => {
+    const { store, queries } = fakeTable({});
+    await expect(store().getCard(`${MEMBER}#X`)).rejects.toThrow(
+      'Invalid userId',
+    );
+    expect(queries).toHaveLength(0);
   });
 });
 
@@ -106,6 +168,53 @@ describe('dynamoGetItem (the AWS adapter)', () => {
     } as unknown as DynamoDBDocumentClient;
     expect(await dynamoGetItem(client)('T', { PK: 'X', SK: 'Y' })).toBe(
       undefined,
+    );
+  });
+});
+
+describe('dynamoQuery (the AWS adapter)', () => {
+  it('sends a consistent Query for PK + sort key prefix, and returns the Items', async () => {
+    const send = vi.fn().mockResolvedValue({ Items: [{ SK: 'CARD' }] });
+    const client = { send } as unknown as DynamoDBDocumentClient;
+
+    const items = await dynamoQuery(client)('T', 'MEMBER#X', 'CARD');
+
+    expect(items).toStrictEqual([{ SK: 'CARD' }]);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].input).toStrictEqual({
+      TableName: 'T',
+      KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
+      ExpressionAttributeValues: { ':pk': 'MEMBER#X', ':prefix': 'CARD' },
+      ConsistentRead: true,
+      ExclusiveStartKey: undefined,
+    });
+  });
+
+  it('asks again from LastEvaluatedKey until DynamoDB has sent everything', async () => {
+    const send = vi
+      .fn()
+      .mockResolvedValueOnce({
+        Items: [{ SK: 'CARD' }],
+        LastEvaluatedKey: { SK: 'CARD' },
+      })
+      .mockResolvedValueOnce({ Items: [{ SK: 'CARD#REWARD#RAMEN' }] });
+    const client = { send } as unknown as DynamoDBDocumentClient;
+
+    const items = await dynamoQuery(client)('T', 'MEMBER#X', 'CARD');
+
+    expect(items).toStrictEqual([{ SK: 'CARD' }, { SK: 'CARD#REWARD#RAMEN' }]);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1][0].input.ExclusiveStartKey).toStrictEqual({
+      SK: 'CARD',
+    });
+  });
+
+  it('returns an empty list when there are no items', async () => {
+    const client = {
+      send: vi.fn().mockResolvedValue({}),
+    } as unknown as DynamoDBDocumentClient;
+    expect(await dynamoQuery(client)('T', 'MEMBER#X', 'CARD')).toStrictEqual(
+      [],
     );
   });
 });

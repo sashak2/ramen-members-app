@@ -105,6 +105,13 @@ export class Api extends Construct {
       integration: member,
       authorizer,
     });
+    // The member's own card (M6). Read-only: GetItem + Query (see above).
+    httpApi.addRoutes({
+      path: '/me/card',
+      methods: [apigw.HttpMethod.GET],
+      integration: member,
+      authorizer,
+    });
     httpApi.addRoutes({
       path: '/staff/ping',
       methods: [apigw.HttpMethod.GET],
