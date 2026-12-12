@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { WebAppConfig } from '../../src/config';
 import { MemberHome, type Session } from '../../src/screens/MemberHome';
+import { cardFetch, makeCard } from '../card-fixture';
 
 const CONFIG: WebAppConfig = {
   stage: 'dev',
@@ -31,25 +32,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function ping(status: number) {
-  return vi.fn(
-    async () =>
-      new Response(
-        JSON.stringify({ ok: true, userId: 'U1', toppingAt: 5, ramenAt: 10 }),
-        { status },
-      ),
-  );
+function card(status = 200) {
+  return vi.fn(cardFetch(status === 200 ? makeCard({ stamps: 3 }) : status));
 }
 
 function renderHome(
-  overrides: { onSignedOut?: () => void; fetchFn?: typeof fetch } = {},
+  overrides: {
+    onSignedOut?: () => void;
+    onSessionEnded?: () => void;
+    fetchFn?: typeof fetch;
+  } = {},
 ) {
   render(
     <MemberHome
       config={CONFIG}
       onSignedOut={overrides.onSignedOut ?? (() => {})}
+      onSessionEnded={overrides.onSessionEnded ?? (() => {})}
       session={session}
-      fetchFn={overrides.fetchFn ?? ping(200)}
+      fetchFn={overrides.fetchFn ?? card()}
     />,
   );
   return userEvent.setup();
@@ -85,26 +85,35 @@ it('has exactly two tabs, Card and Account (no Menu in v1), and opens on Card', 
   ).toBeTruthy();
 });
 
-it('Card tab (temporary): checks the API with the access token', async () => {
-  const fetchFn = ping(200);
+it('Card tab: shows the card from GET /me/card', async () => {
+  const fetchFn = card();
   renderHome({ fetchFn });
-  expect(await screen.findByText('Connected to the members API.')).toBeTruthy();
-  expect(fetchFn).toHaveBeenCalledWith('https://api.example.com/me/ping', {
-    headers: { authorization: 'Bearer access-token' },
-    cache: 'no-store',
-  });
+  expect(await screen.findByText('3 of 10 stamps')).toBeTruthy();
+  expect(fetchFn).toHaveBeenCalledTimes(1);
 });
 
-it('Card tab (temporary): says so when the API refuses, without logging the token', async () => {
-  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-  renderHome({ fetchFn: ping(401) });
-  expect(
-    await screen.findByText(
-      'Could not reach the members API. Try again later.',
-    ),
-  ).toBeTruthy();
-  expect(errors).toHaveBeenCalledWith('API answered HTTP 401');
-  expect(JSON.stringify(errors.mock.calls)).not.toContain('access-token');
+it('loads the card once, not again when the email arrives (stable callbacks)', async () => {
+  const fetchFn = card();
+  renderHome({ fetchFn });
+  await screen.findByText('3 of 10 stamps');
+  // The email arrives after the card started loading and re-renders
+  // MemberHome; the card must not be loaded a second time.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(fetchFn).toHaveBeenCalledTimes(1);
+});
+
+it('when the sign-in ended: forgets the tokens, then tells the app', async () => {
+  const onSessionEnded = vi.fn();
+  renderHome({ fetchFn: card(401), onSessionEnded });
+  await vi.waitFor(() => expect(onSessionEnded).toHaveBeenCalledTimes(1));
+  expect(signOut).toHaveBeenCalledTimes(1);
+});
+
+it('when the sign-in ended and the sign-out fails too: still tells the app', async () => {
+  signOut.mockRejectedValue(new Error('NetworkError'));
+  const onSessionEnded = vi.fn();
+  renderHome({ fetchFn: card(401), onSessionEnded });
+  await vi.waitFor(() => expect(onSessionEnded).toHaveBeenCalledTimes(1));
 });
 
 it('switches to the Account tab and back', async () => {
@@ -116,11 +125,11 @@ it('switches to the Account tab and back', async () => {
       .getAttribute('aria-current'),
   ).toBe('page');
   expect(screen.getByText('Signed in as')).toBeTruthy();
-  expect(screen.queryByText('Connected to the members API.')).toBeNull();
+  expect(screen.queryByText('3 of 10 stamps')).toBeNull();
 
   await user.click(screen.getByRole('button', { name: 'Card' }));
   expect(screen.queryByText('Signed in as')).toBeNull();
-  expect(await screen.findByText('Connected to the members API.')).toBeTruthy();
+  expect(await screen.findByText('3 of 10 stamps')).toBeTruthy();
 });
 
 it('Account: shows only the masked email, and not the old "only your email" line', async () => {

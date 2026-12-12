@@ -25,10 +25,17 @@ const realFlow: SignInFlow = { sendCode, confirmCode };
 interface Props {
   stage: Stage;
   onSignedIn: () => void;
+  /** A message to show first, e.g. "Please log in again" (screen 7). */
+  notice?: Message;
   flow?: SignInFlow;
 }
 
-export function SignInScreen({ stage, onSignedIn, flow = realFlow }: Props) {
+export function SignInScreen({
+  stage,
+  onSignedIn,
+  notice: startNotice,
+  flow = realFlow,
+}: Props) {
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   // null = step 1 (email). A CodeStep = step 2 (we sent a code).
@@ -37,6 +44,8 @@ export function SignInScreen({ stage, onSignedIn, flow = realFlow }: Props) {
   const [problem, setProblem] = useState<Message | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  // The start message stays until the member does something.
+  const [startMessage, setStartMessage] = useState(startNotice ?? null);
 
   /**
    * Runs one call to Cognito: the buttons are off while it runs (no double
@@ -45,6 +54,7 @@ export function SignInScreen({ stage, onSignedIn, flow = realFlow }: Props) {
   async function run(work: () => Promise<void>): Promise<void> {
     setProblem(null);
     setNotice(null);
+    setStartMessage(null);
     // navigator.onLine is false when the phone has no network at all;
     // checking first avoids Amplify's retries (several seconds).
     if (!navigator.onLine) {
@@ -135,6 +145,12 @@ export function SignInScreen({ stage, onSignedIn, flow = realFlow }: Props) {
         <strong>10 stamps</strong> = a free bowl of ramen.
       </p>
 
+      {startMessage && (
+        <div className="message info" role="status">
+          <strong>{startMessage.title}</strong>
+          <span>{startMessage.text}</span>
+        </div>
+      )}
       {problem && (
         <div className="message error" role="alert">
           <strong>{problem.title}</strong>

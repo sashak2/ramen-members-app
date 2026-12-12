@@ -28,6 +28,9 @@ export interface CardView {
   /** From CONFIG, so the screens follow the shop's rules (5 and 10 today). */
   toppingAt: number;
   ramenAt: number;
+  /** From CONFIG too: "No visit for 180 days?" and the warning "a month before". */
+  cardInactiveDays: number;
+  resetWarningDays: number;
   /** NOT_UNLOCKED, NEXT_VISIT (unlocked today), READY or USED. */
   topping: RewardState;
   ramen: RewardState;
@@ -66,6 +69,8 @@ export function cardView(
     stamps: shown.stamps,
     toppingAt: rules.toppingAt,
     ramenAt: rules.ramenAt,
+    cardInactiveDays: rules.cardInactiveDays,
+    resetWarningDays: rules.resetWarningDays,
     topping: rewardState(shown.topping, today),
     ramen: rewardState(shown.ramen, today),
     toppingEndsWithCard: toppingEndsWithThisCard(shown, today, rules),

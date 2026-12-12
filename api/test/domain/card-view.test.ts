@@ -17,6 +17,8 @@ function view(fields: Partial<CardView> = {}): CardView {
     stamps: 0,
     toppingAt: 5,
     ramenAt: 10,
+    cardInactiveDays: 180,
+    resetWarningDays: 30,
     topping: 'NOT_UNLOCKED',
     ramen: 'NOT_UNLOCKED',
     toppingEndsWithCard: false,
@@ -182,7 +184,11 @@ describe('cardView: follows the shop rules from CONFIG', () => {
   it('uses cardInactiveDays and resetWarningDays from CONFIG', () => {
     // 90-day reset: last visit day(115) → resets on day(205), 5 days left
     const card = makeCard({ stamps: 2, lastVisitOn: day(115) });
-    expect(cardView(card, TODAY, shopRules).resetsOn).toBe(day(205));
+    expect(cardView(card, TODAY, shopRules)).toMatchObject({
+      resetsOn: day(205),
+      cardInactiveDays: 90,
+      resetWarningDays: 10,
+    });
     // With the default 180 days, the same card has no warning.
     expect(cardView(card, TODAY, DEFAULT_RULES).resetsOn).toBeNull();
   });

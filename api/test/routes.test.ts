@@ -52,24 +52,18 @@ function cardApi(getCard: AppStore['getCard']) {
 }
 
 describe('member API', () => {
-  it('GET /me/ping answers the caller id and two reward rules from CONFIG', async () => {
+  it('has no GET /me/ping any more (removed in M6.3): 404', async () => {
     const result = await memberApi(fakeEvent('GET /me/ping', memberClaims()));
-    expect(result.statusCode).toBe(200);
-    expect(bodyOf(result)).toStrictEqual({
-      ok: true,
-      userId: MEMBER_ID,
-      toppingAt: 6,
-      ramenAt: 12,
-    });
+    expect(result.statusCode).toBe(404);
   });
 
   it('is open to staff too (staff can also be members)', async () => {
-    const result = await memberApi(fakeEvent('GET /me/ping', staffClaims()));
+    const result = await memberApi(fakeEvent('GET /me/card', staffClaims()));
     expect(result.statusCode).toBe(200);
   });
 
   it('answers 401 without a token', async () => {
-    const result = await memberApi(fakeEvent('GET /me/ping', undefined));
+    const result = await memberApi(fakeEvent('GET /me/card', undefined));
     expect(result.statusCode).toBe(401);
   });
 
@@ -84,7 +78,7 @@ describe('member API', () => {
       })),
       write: () => {},
     });
-    const result = await broken(fakeEvent('GET /me/ping', memberClaims()));
+    const result = await broken(fakeEvent('GET /me/card', memberClaims()));
     expect(result.statusCode).toBe(500);
   });
 
@@ -92,7 +86,7 @@ describe('member API', () => {
     delete process.env.APP_TABLE;
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const result = await realMemberHandler(
-      fakeEvent('GET /me/ping', memberClaims()),
+      fakeEvent('GET /me/card', memberClaims()),
     );
     expect(result.statusCode).toBe(500);
     expect(JSON.stringify(log.mock.calls)).toContain('APP_TABLE is not set');
@@ -121,6 +115,8 @@ describe('GET /me/card', () => {
       stamps: 6,
       toppingAt: 6,
       ramenAt: 12,
+      cardInactiveDays: 180,
+      resetWarningDays: 30,
       topping: 'NEXT_VISIT', // unlocked "today" in Vancouver
       ramen: 'NOT_UNLOCKED',
       toppingEndsWithCard: false,

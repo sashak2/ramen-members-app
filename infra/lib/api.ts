@@ -99,12 +99,6 @@ export class Api extends Construct {
 
     // Each route is listed on its own (no catch-all {proxy+}): a path we
     // didn't add answers 404 from API Gateway and never reaches our code.
-    httpApi.addRoutes({
-      path: '/me/ping',
-      methods: [apigw.HttpMethod.GET],
-      integration: member,
-      authorizer,
-    });
     // The member's own card (M6). Read-only: GetItem + Query (see above).
     httpApi.addRoutes({
       path: '/me/card',

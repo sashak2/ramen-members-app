@@ -24,18 +24,6 @@ export function memberRoutes(
   now: () => Date = () => new Date(),
 ): Record<string, Route> {
   return {
-    // Plumbing check (M4.2 + M4.5), still used by the temporary signed-in
-    // screen from M5.3. Removed when the card screen replaces it (M6.3).
-    'GET /me/ping': async ({ caller }) => {
-      const config = await getStore().getShopConfig();
-      return json(200, {
-        ok: true,
-        userId: caller.userId,
-        toppingAt: config.toppingAt,
-        ramenAt: config.ramenAt,
-      });
-    },
-
     // The member's own card, for screens 2a–2f. The user id comes only from
     // the checked access token, so a member can never ask for another card.
     'GET /me/card': async ({ caller, log }) => {
