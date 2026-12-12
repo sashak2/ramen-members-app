@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { configureAuth, isSignedIn } from './auth/sign-in';
 import { loadWebAppConfig, WebAppConfig } from './config';
-import { SignedInScreen } from './screens/SignedInScreen';
+import { MemberHome } from './screens/MemberHome';
 import { SignInScreen } from './screens/SignInScreen';
 
 // What the app knows right now. A "discriminated union": "status" says which
@@ -65,7 +65,7 @@ export function App() {
       );
     case 'signedIn':
       return (
-        <SignedInScreen
+        <MemberHome
           config={state.config}
           onSignedOut={() =>
             setState({ status: 'signedOut', config: state.config })

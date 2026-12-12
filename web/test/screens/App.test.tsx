@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../../src/App';
-import { configureAuth, isSignedIn } from '../../src/auth/sign-in';
+import { configureAuth, isSignedIn, signOut } from '../../src/auth/sign-in';
 
 // vi.mock replaces parts of a module for this test file: here configureAuth
 // and isSignedIn, so App can start without Amplify or Cognito.
@@ -10,6 +11,7 @@ vi.mock('../../src/auth/sign-in', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/auth/sign-in')>()),
   configureAuth: vi.fn(),
   isSignedIn: vi.fn(),
+  signOut: vi.fn(),
 }));
 
 const CONFIG = {
@@ -49,12 +51,26 @@ it('shows the log in screen when nobody is signed in', async () => {
   expect(configureAuth).toHaveBeenCalledWith(CONFIG);
 });
 
-it('goes straight to the signed-in screen when this phone is signed in', async () => {
+it('goes straight to the member tabs when this phone is signed in', async () => {
   vi.mocked(isSignedIn).mockResolvedValue(true);
   render(<App />);
+  expect(await screen.findByRole('navigation', { name: 'Main' })).toBeTruthy();
   expect(
-    await screen.findByRole('heading', { name: 'You’re logged in' }),
-  ).toBeTruthy();
+    screen.getByRole('button', { name: 'Card' }).getAttribute('aria-current'),
+  ).toBe('page');
+  expect(screen.queryByText('You’re logged in')).toBeNull();
+});
+
+it('Sign out on the Account tab goes back to the log in screen', async () => {
+  vi.mocked(isSignedIn).mockResolvedValue(true);
+  vi.mocked(signOut).mockResolvedValue(undefined);
+  render(<App />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Account' }));
+  await user.click(screen.getByRole('button', { name: 'Sign out' }));
+  expect(await screen.findByLabelText('Email address')).toBeTruthy();
+  expect(signOut).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
 });
 
 it('shows the start error when config.json is broken', async () => {

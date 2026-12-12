@@ -200,6 +200,9 @@ button.link {
 .sheet-backdrop {
   position: fixed;
   inset: 0;
+  /* Above the sticky tab bar (M6.2): without it, the tab bar is painted
+     over the sheet and covers its button. */
+  z-index: 10;
   background: rgba(26, 26, 26, 0.45);
   display: flex;
   flex-direction: column;
@@ -238,4 +241,163 @@ button.link {
 .sheet button.primary,
 button.wide {
   width: 100%;
+}
+
+/* ----- Member screens (M6): Card and Account tabs, screen 6 ----- */
+
+.member {
+  /* dvh = the visible height on phones (without the browser's bars). */
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+}
+
+.member-content {
+  flex-grow: 1;
+  width: 100%;
+  max-width: 26rem;
+  margin: 0 auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 3rem 1.5rem 1.25rem;
+}
+
+.member-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.member-header .brand {
+  gap: 0.625rem;
+}
+
+.member-header h1.brand-sub {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  font-weight: 600;
+}
+
+.panel {
+  background: #fff;
+  border-radius: 1.25rem;
+  padding: 1.25rem;
+}
+
+.panel p {
+  margin: 0 0 0.5rem;
+}
+
+.panel p:last-child {
+  margin-bottom: 0;
+}
+
+.signed-in-as {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.signed-in-as .email {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  overflow-wrap: anywhere; /* a long email wraps instead of overflowing */
+}
+
+.small-muted {
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.center {
+  text-align: center;
+}
+
+.panel.list {
+  display: flex;
+  flex-direction: column;
+  padding: 0.25rem 1.25rem;
+}
+
+button.row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3.5rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-align: left;
+}
+
+button.row + button.row {
+  border-top: 1px solid #ede9e3;
+}
+
+button.row svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.row-label {
+  flex-grow: 1;
+}
+
+.grow {
+  flex-grow: 1;
+}
+
+.delete-area {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+button.danger {
+  height: 3.25rem;
+  border: 1.5px solid var(--red);
+  border-radius: 0.75rem;
+  background: #fff;
+  color: var(--red);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.tab-bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  background: #fff;
+  border-top: 1px solid #e4e0da;
+  /* env(safe-area-inset-bottom) = room for the iPhone's home bar. */
+  padding: 0.5rem 0.5rem calc(0.5rem + env(safe-area-inset-bottom));
+}
+
+button.tab {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 3.5rem;
+  padding: 0.5rem 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+button.tab[aria-current='page'] {
+  color: var(--red);
+  font-weight: 600;
 }
