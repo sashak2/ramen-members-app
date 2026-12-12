@@ -33,6 +33,12 @@ export const MESSAGES = {
     title: 'You’re offline',
     text: 'Connect to the internet, then try again.',
   },
+  // Screen 7. Shown on the log in screen when the sign-in ended by itself:
+  // the refresh token lasts 30 days (Cognito app client setting).
+  signedOut: {
+    title: 'Please log in again',
+    text: 'You were signed out after 30 days. Your stamps are safe.',
+  },
   general: {
     title: 'Something went wrong',
     text: 'Please try again in a minute.',

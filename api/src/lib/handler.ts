@@ -25,7 +25,7 @@ export interface ApiOptions {
   fn: string;
   /** If set, only callers in this Cognito group get in (else 403). */
   requireGroup?: string;
-  /** Routes by API Gateway's route key, e.g. 'GET /me/ping'. */
+  /** Routes by API Gateway's route key, e.g. 'GET /me/card'. */
   routes: Record<string, Route>;
   /** Where log lines go (tests pass a fake). */
   write?: (line: string) => void;

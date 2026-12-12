@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CodeStep } from '../../src/auth/sign-in';
 import { SignInFlow, SignInScreen } from '../../src/screens/SignInScreen';
+import { MESSAGES } from '../../src/auth/messages';
 
 // The screen is tested with a FAKE flow (no Amplify, no Cognito):
 // sign-in.test.ts already tests the real flow against a fake Cognito.
@@ -43,6 +44,33 @@ function show(stage: 'dev' | 'prod' = 'dev') {
 const emailBox = () => screen.getByLabelText('Email address');
 const codeBox = () => screen.getByLabelText('Enter the code from your email');
 const button = (name: string) => screen.getByRole('button', { name });
+
+describe('a message from the app ("Please log in again", screen 7)', () => {
+  it('shows it first, and clears it when the member sends a code', async () => {
+    flow.sendCode.mockResolvedValue({ kind: 'SIGN_IN', email: 'a@b.ca' });
+    render(
+      <SignInScreen
+        stage="dev"
+        onSignedIn={onSignedIn}
+        flow={flow}
+        notice={MESSAGES.signedOut}
+      />,
+    );
+    const status = screen.getByRole('status');
+    expect(status.textContent).toBe(
+      'Please log in againYou were signed out after 30 days. Your stamps are safe.',
+    );
+    const user = userEvent.setup();
+    await user.type(emailBox(), 'a@b.ca');
+    await user.click(button('Send me a code'));
+    expect(screen.queryByText('Please log in again')).toBeNull();
+  });
+
+  it('shows nothing extra without one', () => {
+    show();
+    expect(screen.queryByText('Please log in again')).toBeNull();
+  });
+});
 
 describe('email step', () => {
   it('shows the privacy notice and the demo note', () => {

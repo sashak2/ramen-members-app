@@ -25,7 +25,7 @@ export function staffClaims(extra: Claims = {}): Claims {
   });
 }
 
-/** An event for a route key like 'GET /me/ping'. Claims undefined = no authorizer. */
+/** An event for a route key like 'GET /me/card'. Claims undefined = no authorizer. */
 export function fakeEvent(
   routeKey: string,
   claims: Claims | undefined,

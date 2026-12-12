@@ -1,6 +1,6 @@
 // The signed-in part of the app: the Card and Account tabs with the tab bar
 // at the bottom. Replaces the temporary "You're logged in" screen (M5.3).
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { WebAppConfig } from '../config';
 import { accessToken, signedInEmail, signOut } from '../auth/sign-in';
 import { AccountTab } from './AccountTab';
@@ -23,6 +23,8 @@ const realSession: Session = {
 interface Props {
   config: WebAppConfig;
   onSignedOut: () => void;
+  /** The sign-in ended by itself (e.g. after 30 days); see CardTab. */
+  onSessionEnded: () => void;
   session?: Session;
   fetchFn?: typeof fetch;
 }
@@ -30,6 +32,7 @@ interface Props {
 export function MemberHome({
   config,
   onSignedOut,
+  onSessionEnded,
   session = realSession,
   fetchFn = fetch,
 }: Props) {
@@ -63,13 +66,31 @@ export function MemberHome({
     onSignedOut();
   }
 
+  // The sign-in has ended (the card call found no token, or got a 401):
+  // forget the old tokens on this phone, then show the log in screen with
+  // "Please log in again". useCallback keeps the same function between
+  // renders: CardTab loads the card again whenever this function changes.
+  const endSession = useCallback(async () => {
+    try {
+      await session.signOut();
+    } catch {
+      // Already signed out on this phone; nothing more to do.
+    }
+    onSessionEnded();
+  }, [session, onSessionEnded]);
+
   return (
     <div className="member">
       <main className="member-content">
         {/* Only the open tab is drawn. `&&` shows the right side only when
             the left side is true. */}
         {tab === 'card' && (
-          <CardTab config={config} token={session.token} fetchFn={fetchFn} />
+          <CardTab
+            config={config}
+            token={session.token}
+            fetchFn={fetchFn}
+            onSessionEnded={endSession}
+          />
         )}
         {tab === 'account' && (
           <AccountTab

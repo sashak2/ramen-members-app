@@ -49,7 +49,6 @@ describe.each(STAGES)('API (%s)', (stage) => {
     expect(keys).toStrictEqual([
       'GET /health',
       'GET /me/card',
-      'GET /me/ping',
       'GET /staff/ping',
     ]);
     expect(keys.join(' ')).not.toContain('{proxy+}');

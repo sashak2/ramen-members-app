@@ -3,7 +3,13 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../../src/App';
-import { configureAuth, isSignedIn, signOut } from '../../src/auth/sign-in';
+import {
+  accessToken,
+  configureAuth,
+  isSignedIn,
+  signOut,
+} from '../../src/auth/sign-in';
+import { makeCard } from '../card-fixture';
 
 // vi.mock replaces parts of a module for this test file: here configureAuth
 // and isSignedIn, so App can start without Amplify or Cognito.
@@ -12,6 +18,7 @@ vi.mock('../../src/auth/sign-in', async (importOriginal) => ({
   configureAuth: vi.fn(),
   isSignedIn: vi.fn(),
   signOut: vi.fn(),
+  accessToken: vi.fn(),
 }));
 
 const CONFIG = {
@@ -24,6 +31,7 @@ const CONFIG = {
 
 beforeEach(() => {
   vi.clearAllMocks(); // forget calls from the previous test
+  vi.mocked(accessToken).mockResolvedValue('access-token');
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.stubGlobal(
     'fetch',
@@ -32,7 +40,9 @@ beforeEach(() => {
         ? new Response(JSON.stringify(CONFIG), {
             headers: { 'content-type': 'application/json' },
           })
-        : new Response('{}', { status: 401 }),
+        : url.endsWith('/me/card')
+          ? new Response(JSON.stringify(makeCard({ stamps: 2 })))
+          : new Response('{}', { status: 404 }),
     ),
   );
 });
@@ -59,6 +69,42 @@ it('goes straight to the member tabs when this phone is signed in', async () => 
     screen.getByRole('button', { name: 'Card' }).getAttribute('aria-current'),
   ).toBe('page');
   expect(screen.queryByText('You’re logged in')).toBeNull();
+});
+
+it('shows the card when this phone is signed in', async () => {
+  vi.mocked(isSignedIn).mockResolvedValue(true);
+  render(<App />);
+  expect(await screen.findByText('2 of 10 stamps')).toBeTruthy();
+});
+
+it('when the sign-in ended (401): back to log in with "Please log in again"', async () => {
+  vi.mocked(isSignedIn).mockResolvedValue(true);
+  vi.mocked(signOut).mockResolvedValue(undefined);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      url === '/config.json'
+        ? new Response(JSON.stringify(CONFIG), {
+            headers: { 'content-type': 'application/json' },
+          })
+        : new Response('{"message":"Unauthorized"}', { status: 401 }),
+    ),
+  );
+  render(<App />);
+  expect(await screen.findByText('Please log in again')).toBeTruthy();
+  expect(screen.getByLabelText('Email address')).toBeTruthy();
+  expect(signOut).toHaveBeenCalledTimes(1); // old tokens forgotten
+});
+
+it('a normal Sign out shows no "Please log in again"', async () => {
+  vi.mocked(isSignedIn).mockResolvedValue(true);
+  vi.mocked(signOut).mockResolvedValue(undefined);
+  render(<App />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Account' }));
+  await user.click(screen.getByRole('button', { name: 'Sign out' }));
+  await screen.findByLabelText('Email address');
+  expect(screen.queryByText('Please log in again')).toBeNull();
 });
 
 it('Sign out on the Account tab goes back to the log in screen', async () => {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { configureAuth, isSignedIn } from './auth/sign-in';
+import { MESSAGES, type Message } from './auth/messages';
 import { loadWebAppConfig, WebAppConfig } from './config';
 import { MemberHome } from './screens/MemberHome';
 import { SignInScreen } from './screens/SignInScreen';
@@ -9,7 +10,8 @@ import { SignInScreen } from './screens/SignInScreen';
 type AppState =
   | { status: 'loading' }
   | { status: 'error' }
-  | { status: 'signedOut'; config: WebAppConfig }
+  // notice: a message for the log in screen, e.g. "Please log in again".
+  | { status: 'signedOut'; config: WebAppConfig; notice?: Message }
   | { status: 'signedIn'; config: WebAppConfig };
 
 export function App() {
@@ -58,6 +60,7 @@ export function App() {
       return (
         <SignInScreen
           stage={state.config.stage}
+          notice={state.notice}
           onSignedIn={() =>
             setState({ status: 'signedIn', config: state.config })
           }
@@ -69,6 +72,13 @@ export function App() {
           config={state.config}
           onSignedOut={() =>
             setState({ status: 'signedOut', config: state.config })
+          }
+          onSessionEnded={() =>
+            setState({
+              status: 'signedOut',
+              config: state.config,
+              notice: MESSAGES.signedOut,
+            })
           }
         />
       );
