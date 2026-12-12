@@ -1,4 +1,4 @@
-# Privacy checks (step 18, web app rows added in M5.4)
+# Privacy checks (step 18, web app rows added in M5.4 and M6.4)
 
 The privacy plan makes promises about the data the app keeps. This page lists
 where each promise is checked. There are three kinds of checks:
@@ -12,24 +12,28 @@ where each promise is checked. There are three kinds of checks:
   log line. Read-only; it never prints personal data, only counts.
 - **By hand**: things only a person can judge.
 
-| Promise in the privacy plan                                 | Tests                                                                                     | Live check | By hand                                               |
-| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ---------- | ----------------------------------------------------- |
-| Only the email is collected (no name, phone, ...)           | `privacy.test.ts`, `web/test/sign-in.test.ts` (sign-up sends only the email, no password) | yes        | log in screen asks only for the email                 |
-| Users store only email + our id                             | `auth.test.ts` (app can't write `userId`)                                                 | yes        |                                                       |
-| No email address in logs                                    | `privacy.test.ts`, `api/test/pre-token.test.ts`                                           | yes        |                                                       |
-| Technical logs kept 30 days                                 | `privacy.test.ts`                                                                         | yes        |                                                       |
-| Audit log 2 months, visits 30 days (TTL)                    | `data.test.ts` (TTL on)                                                                   | yes        | TTL values come with the MVP                          |
-| Backups 35 days (point-in-time recovery)                    | `data.test.ts`                                                                            | yes        |                                                       |
-| No access logs (API, CloudFront, S3)                        | `privacy.test.ts`, `web.test.ts`                                                          | yes        |                                                       |
-| Data stays in Canada (ca-central-1)                         | `privacy.test.ts` (SES region)                                                            | yes        | CloudFront is global: app files only                  |
-| Web bucket private, HTTPS only                              | `web.test.ts`                                                                             | yes        |                                                       |
-| API throttled                                               | `privacy.test.ts`                                                                         | yes        |                                                       |
-| Prod data can't be deleted by accident                      | `data.test.ts`, `auth.test.ts`, `stack.test.ts`                                           | yes        |                                                       |
-| Privacy notice before "Send me a code" + details            | `web/test/screens/SignInScreen.test.tsx`                                                  |            | manager confirms the text and the contact             |
-| Web app loads nothing from other sites (no fonts, trackers) | `privacy.test.ts` (built page + CSS)                                                      |            | DevTools → Network: only the app, Cognito and the API |
-| Sign out removes the login from the phone                   | `web/test/sign-in.test.ts`                                                                |            | DevTools → Application → Local Storage is empty       |
-| App screens and console never show tokens or error details  | `web/test/screens/*.test.tsx`                                                             |            | email shown masked (m•••@example.com)                 |
-| Delete my data, retention values                            | come with the MVP (M13)                                                                   |            | manager confirms (see plan)                           |
+| Promise in the privacy plan                                    | Tests                                                                                     | Live check | By hand                                                                                                     |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------- |
+| Only the email is collected (no name, phone, ...)              | `privacy.test.ts`, `web/test/sign-in.test.ts` (sign-up sends only the email, no password) | yes        | log in screen asks only for the email                                                                       |
+| Users store only email + our id                                | `auth.test.ts` (app can't write `userId`)                                                 | yes        |                                                                                                             |
+| No email address in logs                                       | `privacy.test.ts`, `api/test/pre-token.test.ts`                                           | yes        |                                                                                                             |
+| Technical logs kept 30 days                                    | `privacy.test.ts`                                                                         | yes        |                                                                                                             |
+| Audit log 2 months, visits 30 days (TTL)                       | `data.test.ts` (TTL on)                                                                   | yes        | TTL values come with the MVP                                                                                |
+| Backups 35 days (point-in-time recovery)                       | `data.test.ts`                                                                            | yes        |                                                                                                             |
+| No access logs (API, CloudFront, S3)                           | `privacy.test.ts`, `web.test.ts`                                                          | yes        |                                                                                                             |
+| Data stays in Canada (ca-central-1)                            | `privacy.test.ts` (SES region)                                                            | yes        | CloudFront is global: app files only                                                                        |
+| Web bucket private, HTTPS only                                 | `web.test.ts`                                                                             | yes        |                                                                                                             |
+| API throttled                                                  | `privacy.test.ts`                                                                         | yes        |                                                                                                             |
+| Prod data can't be deleted by accident                         | `data.test.ts`, `auth.test.ts`, `stack.test.ts`                                           | yes        |                                                                                                             |
+| Privacy notice before "Send me a code" + details               | `web/test/screens/SignInScreen.test.tsx`                                                  |            | manager confirms the text and the contact                                                                   |
+| Web app loads nothing from other sites (no fonts, trackers)    | `privacy.test.ts` (built page + CSS)                                                      |            | DevTools → Network: only the app, Cognito and the API                                                       |
+| Sign out removes the login from the phone                      | `web/test/sign-in.test.ts`                                                                |            | DevTools → Application → Local Storage is empty                                                             |
+| App screens and console never show tokens or error details     | `web/test/screens/*.test.tsx`                                                             |            | email shown masked (m•••@example.com)                                                                       |
+| A member reads only their own card; card answers aren't cached | `api/test/routes.test.ts` (user id only from the token, `no-store`)                       |            |                                                                                                             |
+| The card API logs numbers only (no email, no user id)          | `api/test/routes.test.ts`                                                                 | yes        |                                                                                                             |
+| The web app keeps only the login tokens and one flag           | `web/test/screens/CardTab.test.tsx` (reset flag)                                          |            | DevTools → Local Storage: `CognitoIdentityServiceProvider.…` + `ramen.resetNoticeSeen` (only after a reset) |
+| The Account tab doesn't claim "we only store your email"       | `web/test/screens/MemberHome.test.tsx`                                                    |            |                                                                                                             |
+| Delete my data, retention values                               | come with the MVP (M13)                                                                   |            | manager confirms (see plan)                                                                                 |
 
 ## Run the live check
 
@@ -52,7 +56,8 @@ Open the app, press F12, then:
   `cognito-idp.ca-central-1.amazonaws.com` or the API
   (`….execute-api.ca-central-1.amazonaws.com`). Nothing else.
 - **Application → Local Storage**: `CognitoIdentityServiceProvider.…` keys
-  while signed in; none after Sign out.
+  while signed in; none after Sign out. `ramen.resetNoticeSeen` (the value
+  `1`, no personal data) only appears after a card reset.
 - **Console**: no email address and no token (`eyJ…`) in any line.
 
 ## Known limits
