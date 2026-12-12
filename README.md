@@ -19,4 +19,12 @@ npm run dev -w @ramen/web                # http://localhost:5173
 ```
 
 Sign in with an email that is verified in SES (sandbox): the code arrives by
-email (check the spam folder). More docs: `docs/`.
+email (check the spam folder).
+
+**Catch:** the laptop's web app talks to the API that is deployed on dev, not
+to the API code on your branch. When a PR changes what the API answers (e.g.
+M6.3 added fields to `GET /me/card`), the new web app can show "Something went
+wrong" on the laptop until the PR is merged and deployed: test those screens
+on dev after the merge.
+
+More docs: `docs/`.
