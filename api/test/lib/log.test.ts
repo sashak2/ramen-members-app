@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createLogger, redactText, type LogFields } from '../../src/lib/log';
+import { createQrToken, qrKeyFromSecret } from '../../src/lib/qr-token';
 
 // A logger that collects its lines in an array instead of printing them.
 function captureLogger(base: LogFields = {}) {
@@ -12,6 +13,14 @@ function captureLogger(base: LogFields = {}) {
 const FAKE_JWT =
   'eyJraWQiOiJ0ZXN0IiwiYWxnIjoiUlMyNTYifQ.eyJzdWIiOiJ0ZXN0In0.c2lnbmF0dXJl';
 
+// A real member QR token (M7), made with a test key.
+const QR_TOKEN = createQrToken(
+  '01JF0000000000000000000001',
+  qrKeyFromSecret('test-only-qr-key-0123456789abcdefghijklmn'),
+  new Date('2026-12-12T10:11:00Z'),
+  60,
+).token;
+
 describe('redactText', () => {
   it.each([
     ['plain email', 'a@example.com', '[email]'],
@@ -20,6 +29,15 @@ describe('redactText', () => {
     ['inside a sentence', 'User a@b.ca not found', 'User [email] not found'],
     ['in quotes', 'email "a@b.ca" is bad', 'email "[email]" is bad'],
     ['JWT', `Bearer ${FAKE_JWT}`, 'Bearer [token]'],
+    ['QR token', QR_TOKEN, '[qr]'],
+    [
+      'QR token in a sentence',
+      `scanned ${QR_TOKEN} at br1`,
+      'scanned [qr] at br1',
+    ],
+    ['cut-off QR token', QR_TOKEN.slice(0, 40), '[qr]'],
+    ['QR token in capitals', QR_TOKEN.toUpperCase(), '[qr]'],
+    ['QR token after "="', `token=${QR_TOKEN}`, 'token=[qr]'],
     ['nothing secret', 'stamp added at br1', 'stamp added at br1'],
   ])('%s', (_name, input, expected) => {
     expect(redactText(input)).toBe(expected);
@@ -106,8 +124,8 @@ describe('createLogger', () => {
 
 // The privacy plan's promise: "a unit test fails if an email reaches a log line".
 // Every way an email could sneak in, through every method. No line may
-// contain an "@" or the token text at all.
-describe('no email or token ever reaches a log line', () => {
+// contain an "@", the sign-in token or the QR token (M7) at all.
+describe('no email, token or QR code ever reaches a log line', () => {
   const email = 'Sneaky.Person+test@Example.co.uk';
   const { log, lines } = captureLogger({ base: email });
   const child = log.with({ note: `from ${email}` });
@@ -118,17 +136,22 @@ describe('no email or token ever reaches a log line', () => {
   log.error('e2', { toString: () => email });
   log.error('e3', FAKE_JWT, { header: `Bearer ${FAKE_JWT}` });
   child.info('child', { token: FAKE_JWT });
+  log.warn(`refused ${QR_TOKEN}`, { scanned: QR_TOKEN, qr: QR_TOKEN });
+  log.error('scan failed', new Error(`bad code ${QR_TOKEN}`));
 
   it('wrote every line', () => {
-    expect(lines).toHaveLength(6);
+    expect(lines).toHaveLength(8);
   });
 
   it.each(lines.map((line, index) => [index + 1, line]))(
-    'line %i has no "@" and no token',
+    'line %i has no "@", no token and no QR code',
     (_index, line) => {
       expect(line).not.toContain('@');
       expect(line).not.toContain(FAKE_JWT);
       expect(line).not.toMatch(/eyJ/);
+      expect(line).not.toMatch(/rq1\./i);
+      // Not even a piece of the QR signature (its last 20 characters).
+      expect(line).not.toContain(QR_TOKEN.slice(-20));
     },
   );
 });
