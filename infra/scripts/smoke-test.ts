@@ -82,9 +82,10 @@ async function main(): Promise<void> {
     console.log(`     Lambda time zone data: ${body.tzData}`);
   });
 
-  // 2. The member and staff routes must refuse a call with no token (M4.2).
-  //    API Gateway answers 401 itself, so this proves the authorizer is on.
-  for (const route of ['me/ping', 'staff/ping']) {
+  // 2. The member and staff routes must refuse a call with no token (M4.2;
+  //    me/card since M6.1). API Gateway answers 401 itself, so this proves
+  //    the authorizer is on (and that the route exists: a missing one is 404).
+  for (const route of ['me/ping', 'me/card', 'staff/ping']) {
     await retry(`GET /${route} without a token is refused`, async () => {
       const response = await fetch(`${apiUrl}${route}`, {
         signal: AbortSignal.timeout(10_000),

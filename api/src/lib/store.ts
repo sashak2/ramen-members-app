@@ -1,19 +1,26 @@
 // Reading the RamenApp table ("ports and adapters"):
 //   - AppStore is the PORT: what the routes may ask for, in our own words.
-//   - dynamoGetItem is the ADAPTER: the only part that talks to AWS.
-// Tests pass a fake getItem, so they need no AWS; M10 adds DynamoDB Local
+//   - dynamoGetItem and dynamoQuery are the ADAPTERS: the only parts that
+//     talk to AWS.
+// Tests pass a fake getItem and query, so they need no AWS; M10 adds DynamoDB Local
 // for the write transactions.
 
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand } from '@aws-sdk/lib-dynamodb';
+import {
+  DynamoDBDocumentClient,
+  GetCommand,
+  QueryCommand,
+} from '@aws-sdk/lib-dynamodb';
+import type { Card } from '../domain/card';
 import {
   parseBranch,
+  parseCard,
   parseShopConfig,
   type Branch,
   type RawItem,
   type ShopConfig,
 } from './items';
-import { branchKey, CONFIG_KEY, type Key } from './keys';
+import { branchKey, CARD_PREFIX, CONFIG_KEY, memberPk, type Key } from './keys';
 
 /** Reads one item by its key; undefined = no such item. */
 export type GetItem = (
@@ -21,14 +28,27 @@ export type GetItem = (
   key: Key,
 ) => Promise<RawItem | undefined>;
 
-/** What the API reads from the RamenApp table (M6+ adds the card). */
+/** Reads all items of one partition key whose sort key starts with a prefix. */
+export type QueryItems = (
+  tableName: string,
+  pk: string,
+  skPrefix: string,
+) => Promise<RawItem[]>;
+
+/** What the API reads from the RamenApp table. */
 export interface AppStore {
   getShopConfig(): Promise<ShopConfig>;
   /** null = no such branch (e.g. a tablet set up for a deleted branch). */
   getBranch(branchId: string): Promise<Branch | null>;
+  /** The member's card with its rewards; null = no card yet (M6). */
+  getCard(userId: string): Promise<Card | null>;
 }
 
-export function createAppStore(tableName: string, getItem: GetItem): AppStore {
+export function createAppStore(
+  tableName: string,
+  getItem: GetItem,
+  query: QueryItems,
+): AppStore {
   return {
     getShopConfig: async () =>
       parseShopConfig(await getItem(tableName, CONFIG_KEY)),
@@ -36,6 +56,10 @@ export function createAppStore(tableName: string, getItem: GetItem): AppStore {
       const item = await getItem(tableName, branchKey(branchId));
       return item ? parseBranch(item) : null;
     },
+    // ONE Query loads the card and its rewards (data model: "get card").
+    // memberPk() checks the id first, so a bad id never reaches DynamoDB.
+    getCard: async (userId) =>
+      parseCard(await query(tableName, memberPk(userId), CARD_PREFIX)),
   };
 }
 
@@ -53,6 +77,38 @@ export function dynamoGetItem(
       new GetCommand({ TableName: tableName, Key: key }),
     );
     return result.Item;
+  };
+}
+
+/**
+ * The real query. `begins_with` on the sort key: 'CARD' matches CARD,
+ * CARD#REWARD#TOPPING and CARD#REWARD#RAMEN, but not VISIT#… items.
+ * ConsistentRead: right after a stamp, the member sees the new stamp, not a
+ * copy from a second ago (costs one read unit instead of half; still cents).
+ */
+export function dynamoQuery(
+  client = DynamoDBDocumentClient.from(new DynamoDBClient({})),
+): QueryItems {
+  return async (tableName, pk, skPrefix) => {
+    const items: RawItem[] = [];
+    // A Query returns at most 1 MB per call; LastEvaluatedKey says "there is
+    // more, ask again from here". A card is tiny, but the loop makes it
+    // correct for any size.
+    let startKey: Record<string, unknown> | undefined;
+    do {
+      const result = await client.send(
+        new QueryCommand({
+          TableName: tableName,
+          KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
+          ExpressionAttributeValues: { ':pk': pk, ':prefix': skPrefix },
+          ConsistentRead: true,
+          ExclusiveStartKey: startKey,
+        }),
+      );
+      items.push(...(result.Items ?? []));
+      startKey = result.LastEvaluatedKey;
+    } while (startKey);
+    return items;
   };
 }
 
