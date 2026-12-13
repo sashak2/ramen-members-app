@@ -1,4 +1,5 @@
-// Calls to our own API: GET /me/card (M6.3) and GET /me/qr (M7.3).
+// Calls to our own API: GET /me/card (M6.3), GET /me/qr (M7.3) and
+// GET /staff/me (M8.3).
 import { SignInError } from './auth/sign-in';
 import type { WebAppConfig } from './config';
 
@@ -30,12 +31,35 @@ export interface MemberCard {
   wasReset: { stamps: number; rewards: RewardKind[] } | null;
 }
 
-/** A failed API call. "status" is the HTTP status (401, 500…). */
+/**
+ * A failed API call. "status" is the HTTP status (401, 500…); "code" is our
+ * API's error code from the body (e.g. NO_STAFF_PROFILE, M8.3), if it sent
+ * one. API Gateway's own answers ({"message":"Forbidden"}) have no code.
+ */
 export class ApiError extends Error {
-  constructor(readonly status: number) {
-    super(`API answered HTTP ${status}`);
+  constructor(
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(`API answered HTTP ${status}${code ? ` ${code}` : ''}`);
     this.name = 'ApiError';
   }
+}
+
+// Our API's error codes are short capital words (api/src/lib/http.ts).
+const ERROR_CODE = /^[A-Z_]{1,40}$/;
+
+/** The ApiError for a failed answer, with our error code if the body has one. */
+async function apiErrorFrom(response: Response): Promise<ApiError> {
+  let code: string | undefined;
+  try {
+    const body: unknown = await response.json();
+    const value = (body as { error?: unknown } | null)?.error;
+    if (typeof value === 'string' && ERROR_CODE.test(value)) code = value;
+  } catch {
+    // Not JSON (or no body): no code.
+  }
+  return new ApiError(response.status, code);
 }
 
 /**
@@ -218,4 +242,83 @@ export function parseQr(body: unknown): MemberQr {
     throw new Error(`GET /me/qr answered bad fields: ${problems.join(', ')}`);
   }
   return { token, refreshSeconds: refresh as number };
+}
+
+/** One branch the tablet may use (GET /staff/me, M8.2). */
+export interface StaffBranch {
+  branchId: string;
+  name: string;
+  timeZone: string;
+}
+
+/** What GET /staff/me answers: the same shape as StaffMe in api/src/staff.ts. */
+export interface StaffMe {
+  displayName: string;
+  branches: StaffBranch[];
+}
+
+/**
+ * GET /staff/me: who is signed in on the tablet and their open branches.
+ * Errors: 403 without a code = not in the staff group (API Gateway);
+ * 403 NO_STAFF_PROFILE = in the group but not set up by add-staff.
+ */
+export async function getStaffMe(
+  config: WebAppConfig,
+  accessToken: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<StaffMe> {
+  const response = await fetchFn(`${config.apiUrl}staff/me`, {
+    headers: { authorization: `Bearer ${accessToken}` },
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    throw await apiErrorFrom(response);
+  }
+  return parseStaffMe(await response.json());
+}
+
+// Same rule as the API's branch codes (api/src/lib/keys.ts).
+const BRANCH_ID = /^[a-z0-9-]{1,20}$/;
+
+/** Checks GET /staff/me's answer; the error names fields only. */
+export function parseStaffMe(body: unknown): StaffMe {
+  const b = (typeof body === 'object' && body !== null ? body : {}) as Record<
+    string,
+    unknown
+  >;
+  const problems: string[] = [];
+  const name = b.displayName;
+  const nameOk = typeof name === 'string' && name !== '' && name.length <= 20;
+  if (!nameOk) problems.push('displayName');
+
+  const branches: StaffBranch[] = [];
+  if (!Array.isArray(b.branches) || b.branches.length > 20) {
+    problems.push('branches');
+  } else {
+    for (const item of b.branches as unknown[]) {
+      const branch = (
+        typeof item === 'object' && item !== null ? item : {}
+      ) as Record<string, unknown>;
+      const { branchId, name: branchName, timeZone } = branch;
+      if (
+        typeof branchId === 'string' &&
+        BRANCH_ID.test(branchId) &&
+        typeof branchName === 'string' &&
+        branchName !== '' &&
+        typeof timeZone === 'string' &&
+        timeZone !== ''
+      ) {
+        branches.push({ branchId, name: branchName, timeZone });
+      } else {
+        problems.push('branches');
+        break;
+      }
+    }
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `GET /staff/me answered bad fields: ${problems.join(', ')}`,
+    );
+  }
+  return { displayName: name as string, branches };
 }

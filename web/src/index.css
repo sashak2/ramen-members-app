@@ -664,3 +664,315 @@ ul.sheet-list {
   font-size: 0.9375rem;
   line-height: 1.6;
 }
+
+/* ----- Staff mode (M8.3): screens 8a, 8b, 4 and the 8c messages -----
+   Dark, like the design: the tablet sits on the counter, and a dark screen
+   is easy on the eyes and makes the member's bright QR easy to aim at. */
+
+.staff-page {
+  --staff-bg: #141414;
+  --staff-card: #2a2a2a;
+  --staff-line: #4a4a4a;
+  --staff-text: #e4e0da;
+  --staff-muted: #b8b4ae;
+  --staff-red: #e0453b;
+  --staff-warn: #f2b84b;
+  --staff-error: #ff7a6e;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--staff-bg);
+  color: #fff;
+}
+
+.staff {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.staff-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--staff-muted);
+}
+
+.staff h1 {
+  margin: 0.5rem 0 0;
+  font-size: 1.875rem;
+}
+
+.staff-lead {
+  margin: 0.75rem 0 0;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  color: var(--staff-text);
+}
+
+.staff label {
+  color: #fff;
+}
+
+.staff .hint {
+  color: var(--staff-muted);
+}
+
+.staff input {
+  background: var(--staff-card);
+  border-color: var(--staff-line);
+  color: #fff;
+}
+
+.staff input:focus,
+.staff button:focus-visible {
+  outline-color: var(--staff-red);
+}
+
+.staff button.primary {
+  background: var(--staff-red);
+}
+
+.staff button.primary:hover:not(:disabled) {
+  background: #c7382f;
+}
+
+.staff button.primary.wide {
+  /* Messages with one button (8c, Try again): space above the button. */
+  margin-top: 1.5rem;
+}
+
+.staff button.quiet {
+  color: var(--staff-muted);
+}
+
+.staff .message {
+  background: var(--staff-card);
+  border-color: var(--staff-muted);
+  color: var(--staff-text);
+}
+
+.staff .message strong {
+  color: #fff;
+}
+
+.staff .message.error,
+.staff .message.staff-error {
+  border-color: var(--staff-error);
+}
+
+.staff .message.staff-warn {
+  border-color: var(--staff-warn);
+}
+
+/* 8a: "What is recorded about you", at the bottom (after .staff-spacer). */
+.staff-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 0.875rem 1rem;
+  border-radius: 0.875rem;
+  background: var(--staff-card);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--staff-text);
+}
+
+/* Fills the space between the form and the box (at least 2rem). */
+.staff-spacer {
+  flex-grow: 1;
+  min-height: 2rem;
+}
+
+.staff-box strong {
+  color: #fff;
+}
+
+/* 8b: the branch list. */
+.branch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.branch-list legend {
+  margin-bottom: 0.625rem;
+  padding: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.branch-option {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  min-height: 3.75rem;
+  padding: 0 1.125rem;
+  border: 2px solid var(--staff-card);
+  border-radius: 0.875rem;
+  background: var(--staff-card);
+  cursor: pointer;
+}
+
+.branch-option.picked {
+  border-color: var(--staff-red);
+}
+
+.branch-option input {
+  width: 1.375rem;
+  height: 1.375rem;
+  margin: 0;
+  accent-color: var(--staff-red);
+}
+
+.branch-option > span {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.branch-name {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.branch-note {
+  font-size: 0.8125rem;
+  font-weight: 400;
+  color: var(--staff-muted);
+}
+
+.staff-foot {
+  margin: auto 0 0;
+  padding-top: 2rem;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--staff-muted);
+}
+
+.staff-link {
+  margin-top: 1rem;
+  text-align: center;
+  font-size: 0.875rem;
+  color: var(--staff-text);
+}
+
+/* 4: the scan screen (camera comes in M9). */
+.scan-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.scan-head h1 {
+  margin-top: 0.125rem;
+  font-size: 1.5rem;
+}
+
+.scan .staff-label {
+  display: block;
+}
+
+.staff-chip {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--staff-card);
+  color: var(--staff-text);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+
+.camera {
+  flex-grow: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.25rem;
+  min-height: 20rem;
+  margin-top: 1.5rem;
+  padding: 1.5rem;
+  border-radius: 1.5rem;
+  background: var(--staff-card);
+}
+
+.camera.off {
+  opacity: 0.5;
+}
+
+.camera-frame {
+  position: relative;
+  width: 13.75rem;
+  height: 13.75rem;
+}
+
+/* The four white corners of the aiming frame. */
+.camera-frame span {
+  position: absolute;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 0 solid #fff;
+}
+
+.camera-frame span:nth-child(1) {
+  top: 0;
+  left: 0;
+  border-width: 4px 0 0 4px;
+  border-radius: 0.75rem 0 0 0;
+}
+
+.camera-frame span:nth-child(2) {
+  top: 0;
+  right: 0;
+  border-width: 4px 4px 0 0;
+  border-radius: 0 0.75rem 0 0;
+}
+
+.camera-frame span:nth-child(3) {
+  bottom: 0;
+  left: 0;
+  border-width: 0 0 4px 4px;
+  border-radius: 0 0 0 0.75rem;
+}
+
+.camera-frame span:nth-child(4) {
+  bottom: 0;
+  right: 0;
+  border-width: 0 4px 4px 0;
+  border-radius: 0 0 0.75rem 0;
+}
+
+.camera-note {
+  max-width: 16rem;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--staff-text);
+}
+
+.scan-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  margin-top: 1.5rem;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--staff-text);
+}
+
+.scan-foot .small {
+  font-size: 0.75rem;
+  color: var(--staff-muted);
+}
