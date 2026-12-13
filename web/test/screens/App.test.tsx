@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { App } from '../../src/App';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App, appModeFor } from '../../src/App';
 import {
   accessToken,
   configureAuth,
@@ -132,4 +132,98 @@ it('shows the start error when config.json is broken', async () => {
     "The app can't start",
   );
   expect(configureAuth).not.toHaveBeenCalled();
+});
+
+describe('staff mode at /staff (M8.3)', () => {
+  it.each<[string, 'member' | 'staff']>([
+    ['/', 'member'],
+    ['/staff', 'staff'],
+    ['/staff/', 'staff'],
+    ['/staff/anything', 'staff'],
+    ['/staffroom', 'member'],
+    ['/me/staff', 'member'],
+  ])('%s → %s', (path, mode) => {
+    expect(appModeFor(path)).toBe(mode);
+  });
+
+  it('signed out: the staff sign-in screen (8a), not the member one', async () => {
+    vi.mocked(isSignedIn).mockResolvedValue(false);
+    render(<App mode="staff" />);
+    expect(await screen.findByLabelText('Staff email')).toBeTruthy();
+    expect(screen.queryByLabelText('Email address')).toBeNull();
+    expect(configureAuth).toHaveBeenCalledWith(CONFIG);
+  });
+
+  it('signed in: loads GET /staff/me (and never the member card)', async () => {
+    vi.mocked(isSignedIn).mockResolvedValue(true);
+    const fetchFn = vi.fn(async (url: string) =>
+      url === '/config.json'
+        ? new Response(JSON.stringify(CONFIG), {
+            headers: { 'content-type': 'application/json' },
+          })
+        : url.endsWith('/staff/me')
+          ? new Response(
+              JSON.stringify({
+                displayName: 'Aki',
+                branches: [
+                  {
+                    branchId: 'br1',
+                    name: 'Branch 1',
+                    timeZone: 'America/Vancouver',
+                  },
+                ],
+              }),
+            )
+          : new Response('{}', { status: 404 }),
+    );
+    vi.stubGlobal('fetch', fetchFn);
+    render(<App mode="staff" />);
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Which branch is this tablet at?',
+      }),
+    ).toBeTruthy();
+    const urls = fetchFn.mock.calls.map(([url]) => url);
+    expect(urls).toContain('https://api.example.com/staff/me');
+    expect(urls.some((u) => u.includes('/me/card'))).toBe(false);
+  });
+
+  it('Sign out goes back to the STAFF sign-in screen', async () => {
+    vi.mocked(isSignedIn).mockResolvedValue(true);
+    vi.mocked(signOut).mockResolvedValue(undefined);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url === '/config.json'
+          ? new Response(JSON.stringify(CONFIG), {
+              headers: { 'content-type': 'application/json' },
+            })
+          : new Response('{"message":"Forbidden"}', { status: 403 }),
+      ),
+    );
+    render(<App mode="staff" />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByLabelText('Staff email')).toBeTruthy();
+    expect(screen.queryByText('Please sign in again')).toBeNull();
+  });
+
+  it('when the sign-in ended (401): staff sign-in with "Please sign in again"', async () => {
+    vi.mocked(isSignedIn).mockResolvedValue(true);
+    vi.mocked(signOut).mockResolvedValue(undefined);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url === '/config.json'
+          ? new Response(JSON.stringify(CONFIG), {
+              headers: { 'content-type': 'application/json' },
+            })
+          : new Response('{"message":"Unauthorized"}', { status: 401 }),
+      ),
+    );
+    render(<App mode="staff" />);
+    expect(await screen.findByText('Please sign in again')).toBeTruthy();
+    expect(screen.getByLabelText('Staff email')).toBeTruthy();
+    expect(signOut).toHaveBeenCalledTimes(1);
+  });
 });
