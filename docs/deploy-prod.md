@@ -24,23 +24,54 @@ stage at a time. A prod job waiting for approval does not block dev.
 **Web:** Actions → the `Deploy` run → **Review deployments** → tick `prod`
 → optional comment → **Approve and deploy** (or **Reject**).
 
-**PowerShell (`gh`):**
+**PowerShell (`gh`):** first make sure only the newest run is waiting (see
+"Only one waiting run" below), then:
 
 ```powershell
 $repo = 'sashak2/ramen-members-app'
-$runId = gh run list --workflow deploy.yml --limit 1 --json databaseId --jq '.[0].databaseId'
-gh api "repos/$repo/actions/runs/$runId/pending_deployments" --jq '.[] | "\(.environment.id)  \(.environment.name)"'
-$envId = gh api "repos/$repo/actions/runs/$runId/pending_deployments" --jq '.[0].environment.id'
+$runId = (gh run list --workflow deploy.yml --limit 1 --json databaseId | ConvertFrom-Json)[0].databaseId
+$pending = gh api "repos/$repo/actions/runs/$runId/pending_deployments" | ConvertFrom-Json
+$pending | ForEach-Object { "$($_.environment.id)  $($_.environment.name)" }
+$envId = $pending[0].environment.id
 gh api --method POST "repos/$repo/actions/runs/$runId/pending_deployments" -F "environment_ids[]=$envId" -f state=approved -f comment='Looks good on dev'
 ```
 
+(`ConvertFrom-Json` instead of `--jq`: Windows PowerShell 5.1 breaks `"` inside
+arguments to programs, so a `--jq` filter with quotes fails.)
+
 Use `state=rejected` to reject. Then follow the run with `gh run watch $runId`.
+
+**Expected:** the list shows one line like `12345678  prod`. An empty list
+(`$pending[0]` fails with "Cannot index into a null array") means this run's
+prod job is only `pending`: an older run is still waiting and holds the lock.
 
 - **Not approved within 30 days:** the job fails by itself. Nothing is deployed.
 - **Rejected:** the run is marked failed. Nothing is deployed.
 - **Several merges while I wait:** approve only the newest run. An older run
   stops at the "newest commit" check; a run waiting behind the lock can be
   replaced by an even newer one (shown as cancelled).
+
+## Only one waiting run (found in M7)
+
+A prod job that is **waiting** for approval keeps the `deploy-prod` lock until
+it is approved, rejected, cancelled or 30 days old. Newer prod jobs then show
+`pending` (not `waiting`), and `pending_deployments` answers an empty list for
+them. Each merge cancels the previous _pending_ one, but never the waiting one.
+So before approving, cancel every older waiting run (safe: a waiting job has
+not deployed anything):
+
+```powershell
+gh run list --workflow deploy.yml --status waiting --json databaseId,displayTitle | ConvertFrom-Json | Format-Table
+```
+
+**Expected:** one line, the newest merge. For each older line:
+
+```powershell
+gh run cancel 12345678   # the older run's databaseId from the list above
+```
+
+Wait about a minute: the newest run's prod job changes from `pending` to
+`waiting` and can be approved.
 
 ## See what will change (optional)
 
