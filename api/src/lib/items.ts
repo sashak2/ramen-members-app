@@ -7,7 +7,13 @@
 import type { Card, Reward, RewardKind } from '../domain/card';
 import { isLocalDate, type LocalDate } from '../domain/local-date';
 import { assertValidRules, type Rules } from '../domain/rules';
-import { CARD_PREFIX, checkBranchId, checkUserId, staffKey } from './keys';
+import {
+  CARD_PREFIX,
+  checkBranchId,
+  checkUserId,
+  qrGuardKey,
+  staffKey,
+} from './keys';
 
 /**
  * The CONFIG / RULES item. `extends Rules` = everything in Rules, plus these
@@ -330,4 +336,48 @@ export function staffProfileItem(
   };
   parseStaffProfile(item); // throws on a bad name or branch list
   return item;
+}
+
+/**
+ * How long a QR guard stays after its QR code stops working (M9). The guard
+ * only matters while the code still works (after that, verifyQrToken
+ * refuses it anyway), so a minute of margin is plenty: with qrSeconds 60 a
+ * guard expires about 2 minutes after the code was made (privacy plan).
+ * DynamoDB's TTL deletes it some time after that, usually within a few days.
+ */
+export const QR_GUARD_MARGIN_SECONDS = 60;
+
+/** One scan of one QR code, as the QR guard item stores it. */
+export interface QrScan {
+  /** The random id inside the QR code (the guard's key). */
+  tokenId: string;
+  /** Whose card it was (our random id, never the email). */
+  memberId: string;
+  /** Who scanned it (the staff member's user id). */
+  staffId: string;
+  /** The tablet's branch. */
+  branchId: string;
+  scannedAt: Date;
+  /** When the QR code itself stops working (from verifyQrToken). */
+  tokenExpiresAt: Date;
+}
+
+/**
+ * The QR#<tokenId> / QR guard item ("used tickets", data model). POST
+ * /staff/scan writes it only if it doesn't exist yet (M9.2), so each QR code
+ * works once. Every id is checked first, like the key builders do.
+ */
+export function qrGuardItem(scan: QrScan): RawItem {
+  return {
+    ...qrGuardKey(scan.tokenId),
+    type: 'QR',
+    memberId: checkUserId(scan.memberId),
+    scannedBy: checkUserId(scan.staffId),
+    branchId: checkBranchId(scan.branchId),
+    scannedAt: scan.scannedAt.toISOString(),
+    // TTL reads whole Unix seconds. Math.ceil: never a moment before the
+    // code's own expiry, even if it had milliseconds.
+    expiresAt:
+      Math.ceil(scan.tokenExpiresAt.getTime() / 1000) + QR_GUARD_MARGIN_SECONDS,
+  };
 }

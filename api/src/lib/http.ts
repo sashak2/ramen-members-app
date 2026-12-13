@@ -3,13 +3,19 @@ import type { APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 
 /**
  * The error codes the API can send. The web app shows a message for each
- * (screens 7 and 8c); later steps add more (e.g. ALREADY_VISITED_TODAY in M10).
+ * (screens 7 and 8c); later steps add more (e.g. ALREADY_VISITED_TODAY in M10,
+ * CARD_NOT_FOUND in M13).
  */
 export type ErrorCode =
   | 'UNAUTHORIZED' // no valid sign-in (401)
   | 'FORBIDDEN' // signed in, but not allowed here, e.g. not staff (403)
   | 'NO_STAFF_PROFILE' // in the staff group, but add-staff wrote no profile (403, M8.2)
   | 'NOT_FOUND' // no such route (404)
+  | 'BAD_REQUEST' // the body isn't what the app sends (400, M9)
+  | 'NOT_A_MEMBER_CARD' // scan: not our QR code, or a changed one (422, M9)
+  | 'QR_EXPIRED' // scan: the code's time is over (422, M9)
+  | 'QR_ALREADY_USED' // scan: this code was scanned before (409, M9)
+  | 'NOT_YOUR_BRANCH' // scan: the tablet's branch isn't in your profile (403, M9)
   | 'SERVER_ERROR'; // our bug or an AWS problem (500)
 
 /** An answer with a JSON body. `unknown` = any value that JSON can hold. */
