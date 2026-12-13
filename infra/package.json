@@ -10,7 +10,8 @@
     "pretest": "npm run build -w @ramen/web",
     "smoke": "tsx scripts/smoke-test.ts",
     "privacy-check": "tsx scripts/privacy-check.ts",
-    "dev-web-config": "tsx scripts/dev-web-config.ts"
+    "dev-web-config": "tsx scripts/dev-web-config.ts",
+    "qr-verify": "tsx scripts/qr-verify.ts"
   },
   "dependencies": {
     "aws-cdk-lib": "^2.278.0",

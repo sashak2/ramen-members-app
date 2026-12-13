@@ -21,6 +21,10 @@ export interface CheckResult {
 // Something that looks like an email address.
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 
+// Something that looks like a member QR code (M7: "rq1." + more characters).
+// The safe logger turns these into "[qr]", so none should ever be stored.
+const QR_TOKEN = /rq1\.[\w-]/i;
+
 // The only attributes a user may have (privacy plan: email only, plus our id).
 const ALLOWED_USER_ATTRIBUTES = [
   'sub',
@@ -161,10 +165,11 @@ export async function checkStack(
       : `${groups.length} log groups`,
   );
 
-  // 4. No email address in any log line of the last 30 days.
-  //    We count matches per log group and never print the line itself.
+  // 4. No email address and no QR code (M7) in any log line of the last
+  //    30 days. We count matches per log group and never print the line.
   let eventCount = 0;
   const groupsWithEmails: string[] = [];
+  const groupsWithQrCodes: string[] = [];
   for (const group of groups) {
     const found = (await aws([
       'logs',
@@ -180,12 +185,23 @@ export async function checkStack(
     if (matches > 0) {
       groupsWithEmails.push(`${group.logGroupName} (${matches} lines)`);
     }
+    const qrMatches = messages.filter((m) => QR_TOKEN.test(m)).length;
+    if (qrMatches > 0) {
+      groupsWithQrCodes.push(`${group.logGroupName} (${qrMatches} lines)`);
+    }
   }
   check(
     'No email addresses in the logs (last 30 days)',
     groupsWithEmails.length === 0,
     groupsWithEmails.length > 0
       ? groupsWithEmails.join('; ')
+      : `${eventCount} log lines read`,
+  );
+  check(
+    'No QR codes in the logs (last 30 days)',
+    groupsWithQrCodes.length === 0,
+    groupsWithQrCodes.length > 0
+      ? groupsWithQrCodes.join('; ')
       : `${eventCount} log lines read`,
   );
 
