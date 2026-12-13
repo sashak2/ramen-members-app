@@ -163,6 +163,44 @@ describe('privacy checks find problems', () => {
     expect(JSON.stringify(results)).not.toContain(SECRET_EMAIL);
   });
 
+  it('a QR code in a log line, without printing it (M7)', async () => {
+    const token =
+      'rq1.01JF0000000000000000000001.1797070320.AQIDBAUGBwgJCgsM.' +
+      'I4eGf_SlMjdbK_DQs7YCsK4AFID08-ugzNW8VuM2d64';
+    const { aws } = fakeAws('dev', {
+      'logs filter-log-events': {
+        events: [
+          { message: '{"message":"qr issued","validSeconds":60}' },
+          { message: `scanned ${token}` },
+        ],
+      },
+    });
+    const results = await checkStack('dev', aws, NOW);
+    expect(failed(results)).toEqual(['No QR codes in the logs (last 30 days)']);
+    expect(results.find((r) => !r.ok)?.detail).toContain('(1 lines)');
+    expect(JSON.stringify(results)).not.toContain('rq1.');
+  });
+
+  it('a QR code in capitals is found too', async () => {
+    const { aws } = fakeAws('dev', {
+      'logs filter-log-events': {
+        events: [{ message: 'SCANNED RQ1.01JF0000000000000000000001.179' }],
+      },
+    });
+    expect(failed(await checkStack('dev', aws, NOW))).toEqual([
+      'No QR codes in the logs (last 30 days)',
+    ]);
+  });
+
+  it('a hidden QR code ("[qr]") is fine', async () => {
+    const { aws } = fakeAws('dev', {
+      'logs filter-log-events': {
+        events: [{ message: '{"message":"refused [qr]","qr":"[redacted]"}' }],
+      },
+    });
+    expect(failed(await checkStack('dev', aws, NOW))).toEqual([]);
+  });
+
   it('a user with more personal data than the email', async () => {
     const { aws } = fakeAws('dev', {
       'cognito-idp list-users': {
