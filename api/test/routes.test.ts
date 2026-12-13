@@ -9,7 +9,8 @@ import {
 import { SEED_CONFIG } from '../src/lib/seed-data';
 import type { AppStore } from '../src/lib/store';
 import { handler as realMemberHandler, memberRoutes } from '../src/member';
-import { handler as staffApi } from '../src/staff';
+import type { Branch, StaffProfile } from '../src/lib/items';
+import { handler as staffApi, staffRoutes } from '../src/staff';
 import {
   bodyOf,
   fakeEvent,
@@ -25,6 +26,7 @@ const fakeStore: AppStore = {
   getShopConfig: async () => ({ ...SEED_CONFIG, toppingAt: 6, ramenAt: 12 }),
   getBranch: async () => null,
   getCard: async () => null,
+  getStaffProfile: async () => null,
 };
 const memberApi = createApiHandler({
   fn: 'member-api',
@@ -319,24 +321,184 @@ describe('GET /me/qr', () => {
   });
 });
 
-describe('staff API', () => {
-  it('GET /staff/ping works for staff', async () => {
-    const result = await staffApi(fakeEvent('GET /staff/ping', staffClaims()));
-    expect(result.statusCode).toBe(200);
-    expect(bodyOf(result)).toStrictEqual({
-      ok: true,
-      userId: STAFF_ID,
-      staff: true,
-    });
-  });
-
-  it('answers 403 for a member who is not staff', async () => {
-    const result = await staffApi(fakeEvent('GET /staff/ping', memberClaims()));
+describe('staff API (the real handler)', () => {
+  it('answers 403 FORBIDDEN for a member who is not staff', async () => {
+    const result = await staffApi(fakeEvent('GET /staff/me', memberClaims()));
     expect(result.statusCode).toBe(403);
+    expect(bodyOf(result)).toStrictEqual({ error: 'FORBIDDEN' });
   });
 
   it('answers 401 without a token', async () => {
-    const result = await staffApi(fakeEvent('GET /staff/ping', undefined));
+    const result = await staffApi(fakeEvent('GET /staff/me', undefined));
     expect(result.statusCode).toBe(401);
+  });
+
+  it('has no GET /staff/ping any more (replaced in M8.2): 404', async () => {
+    const result = await staffApi(fakeEvent('GET /staff/ping', staffClaims()));
+    expect(result.statusCode).toBe(404);
+  });
+
+  it('answers 500 (not a crash) without its settings', async () => {
+    delete process.env.APP_TABLE;
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const result = await staffApi(fakeEvent('GET /staff/me', staffClaims()));
+    expect(result.statusCode).toBe(500);
+    log.mockRestore();
+  });
+});
+
+describe('GET /staff/me (M8.2)', () => {
+  const BRANCHES: Record<string, Branch> = {
+    br1: {
+      branchId: 'br1',
+      name: 'Branch 1',
+      timeZone: 'America/Vancouver',
+      active: true,
+    },
+    br2: {
+      branchId: 'br2',
+      name: 'Branch 2',
+      timeZone: 'America/Toronto',
+      active: true,
+    },
+    br9: {
+      branchId: 'br9',
+      name: 'Branch 9',
+      timeZone: 'America/Vancouver',
+      active: false,
+    },
+  };
+
+  /** A staff API with a fake profile + branches; it keeps what it was asked and logged. */
+  function meApi(profile: StaffProfile | null) {
+    const lines: string[] = [];
+    const askedProfile: string[] = [];
+    const askedBranches: string[] = [];
+    const api = createApiHandler({
+      fn: 'staff-api',
+      requireGroup: 'staff',
+      routes: staffRoutes(() => ({
+        ...fakeStore,
+        getStaffProfile: async (userId) => {
+          askedProfile.push(userId);
+          return profile;
+        },
+        getBranch: async (branchId) => {
+          askedBranches.push(branchId);
+          return BRANCHES[branchId] ?? null;
+        },
+      })),
+      write: (line) => lines.push(line),
+    });
+    return { api, lines, askedProfile, askedBranches };
+  }
+
+  it("answers the caller's first name and open branches", async () => {
+    const { api, askedProfile } = meApi({
+      displayName: 'Aki',
+      branchIds: ['br1', 'br2'],
+    });
+    const result = await api(fakeEvent('GET /staff/me', staffClaims()));
+    expect(result.statusCode).toBe(200);
+    expect(result.headers?.['cache-control']).toBe('no-store');
+    expect(bodyOf(result)).toStrictEqual({
+      displayName: 'Aki',
+      branches: [
+        { branchId: 'br1', name: 'Branch 1', timeZone: 'America/Vancouver' },
+        // Each branch's own time zone (not a fixed one):
+        { branchId: 'br2', name: 'Branch 2', timeZone: 'America/Toronto' },
+      ],
+    });
+    // The id comes only from the token.
+    expect(askedProfile).toStrictEqual([STAFF_ID]);
+  });
+
+  it("asks for the caller's own profile (another staff member's id)", async () => {
+    const other = '01JF00000000000000000000ZZ';
+    const { api, askedProfile } = meApi({
+      displayName: 'Bo',
+      branchIds: ['br1'],
+    });
+    await api(fakeEvent('GET /staff/me', staffClaims({ userId: other })));
+    expect(askedProfile).toStrictEqual([other]);
+  });
+
+  it("keeps the profile's order", async () => {
+    const { api } = meApi({ displayName: 'Aki', branchIds: ['br2', 'br1'] });
+    const body = bodyOf(
+      await api(fakeEvent('GET /staff/me', staffClaims())),
+    ) as { branches: { branchId: string }[] };
+    expect(body.branches.map((b) => b.branchId)).toStrictEqual(['br2', 'br1']);
+  });
+
+  it('leaves out closed and missing branches', async () => {
+    const { api, askedBranches } = meApi({
+      displayName: 'Aki',
+      branchIds: ['br9', 'br1', 'br7'],
+    });
+    const body = bodyOf(
+      await api(fakeEvent('GET /staff/me', staffClaims())),
+    ) as { branches: { branchId: string }[] };
+    expect(body.branches.map((b) => b.branchId)).toStrictEqual(['br1']);
+    expect(askedBranches).toStrictEqual(['br9', 'br1', 'br7']);
+  });
+
+  it('an empty list when no branch is open (the tablet says "ask the manager")', async () => {
+    const { api } = meApi({ displayName: 'Aki', branchIds: ['br9'] });
+    const result = await api(fakeEvent('GET /staff/me', staffClaims()));
+    expect(result.statusCode).toBe(200);
+    expect(bodyOf(result)).toStrictEqual({ displayName: 'Aki', branches: [] });
+  });
+
+  it('answers 403 NO_STAFF_PROFILE for staff without a profile', async () => {
+    const { api, askedBranches } = meApi(null);
+    const result = await api(fakeEvent('GET /staff/me', staffClaims()));
+    expect(result.statusCode).toBe(403);
+    expect(bodyOf(result)).toStrictEqual({ error: 'NO_STAFF_PROFILE' });
+    expect(askedBranches).toHaveLength(0);
+  });
+
+  it('a member never reaches the route (the store is not even asked)', async () => {
+    const { api, askedProfile } = meApi({
+      displayName: 'Aki',
+      branchIds: ['br1'],
+    });
+    const result = await api(fakeEvent('GET /staff/me', memberClaims()));
+    expect(result.statusCode).toBe(403);
+    expect(askedProfile).toHaveLength(0);
+  });
+
+  it('logs counts only: no name, no branch ids', async () => {
+    const { api, lines } = meApi({
+      displayName: 'Aki',
+      branchIds: ['br1', 'br9'],
+    });
+    await api(fakeEvent('GET /staff/me', staffClaims()));
+    const line = JSON.parse(
+      lines.find((l) => l.includes('staff profile read'))!,
+    );
+    expect(line).toMatchObject({ branchCount: 2, openBranches: 1 });
+    const all = lines.join('\n');
+    expect(all).not.toContain('Aki');
+    expect(all).not.toContain('br1');
+  });
+
+  it('a broken profile or branch answers 500, not a crash', async () => {
+    const api = createApiHandler({
+      fn: 'staff-api',
+      requireGroup: 'staff',
+      routes: staffRoutes(() => ({
+        ...fakeStore,
+        getStaffProfile: async () => {
+          throw new Error(
+            'Invalid staff profile: branchIds must have 1 to 20 branches',
+          );
+        },
+      })),
+      write: () => {},
+    });
+    const result = await api(fakeEvent('GET /staff/me', staffClaims()));
+    expect(result.statusCode).toBe(500);
+    expect(bodyOf(result)).toStrictEqual({ error: 'SERVER_ERROR' });
   });
 });

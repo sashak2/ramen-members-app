@@ -8,6 +8,7 @@ import type { APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 export type ErrorCode =
   | 'UNAUTHORIZED' // no valid sign-in (401)
   | 'FORBIDDEN' // signed in, but not allowed here, e.g. not staff (403)
+  | 'NO_STAFF_PROFILE' // in the staff group, but add-staff wrote no profile (403, M8.2)
   | 'NOT_FOUND' // no such route (404)
   | 'SERVER_ERROR'; // our bug or an AWS problem (500)
 

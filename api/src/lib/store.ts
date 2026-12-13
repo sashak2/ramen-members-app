@@ -16,11 +16,20 @@ import {
   parseBranch,
   parseCard,
   parseShopConfig,
+  parseStaffProfile,
   type Branch,
   type RawItem,
   type ShopConfig,
+  type StaffProfile,
 } from './items';
-import { branchKey, CARD_PREFIX, CONFIG_KEY, memberPk, type Key } from './keys';
+import {
+  branchKey,
+  CARD_PREFIX,
+  CONFIG_KEY,
+  memberPk,
+  staffKey,
+  type Key,
+} from './keys';
 
 /** Reads one item by its key; undefined = no such item. */
 export type GetItem = (
@@ -42,6 +51,8 @@ export interface AppStore {
   getBranch(branchId: string): Promise<Branch | null>;
   /** The member's card with its rewards; null = no card yet (M6). */
   getCard(userId: string): Promise<Card | null>;
+  /** A staff member's profile (M8); null = not set up by add-staff yet. */
+  getStaffProfile(userId: string): Promise<StaffProfile | null>;
 }
 
 export function createAppStore(
@@ -60,6 +71,11 @@ export function createAppStore(
     // memberPk() checks the id first, so a bad id never reaches DynamoDB.
     getCard: async (userId) =>
       parseCard(await query(tableName, memberPk(userId), CARD_PREFIX)),
+    // staffKey() checks the id first, like memberPk().
+    getStaffProfile: async (userId) => {
+      const item = await getItem(tableName, staffKey(userId));
+      return item ? parseStaffProfile(item) : null;
+    },
   };
 }
 
@@ -109,6 +125,28 @@ export function dynamoQuery(
       startKey = result.LastEvaluatedKey;
     } while (startKey);
     return items;
+  };
+}
+
+/**
+ * The real store for a Lambda function, made on first use and then reused by
+ * later requests in the same container. Made lazily (not when the file
+ * loads), so tests can import a handler without APP_TABLE being set.
+ * One DynamoDB client serves both adapters. (Moved here from member.ts in
+ * M8.2, so the staff function uses the same code.)
+ */
+export function lazyAppStore(): () => AppStore {
+  let store: AppStore | undefined;
+  return () => {
+    if (!store) {
+      const client = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+      store = createAppStore(
+        appTableName(),
+        dynamoGetItem(client),
+        dynamoQuery(client),
+      );
+    }
+    return store;
   };
 }
 

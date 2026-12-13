@@ -146,8 +146,10 @@ export class Api extends Construct {
       integration: member,
       authorizer,
     });
+    // Who is signed in on the tablet + their open branches (M8.2; replaced
+    // the /staff/ping plumbing check). Read-only: GetItem (profile, branches).
     httpApi.addRoutes({
-      path: '/staff/ping',
+      path: '/staff/me',
       methods: [apigw.HttpMethod.GET],
       integration: staff,
       authorizer,

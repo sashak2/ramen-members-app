@@ -50,7 +50,7 @@ describe.each(STAGES)('API (%s)', (stage) => {
       'GET /health',
       'GET /me/card',
       'GET /me/qr',
-      'GET /staff/ping',
+      'GET /staff/me',
     ]);
     expect(keys.join(' ')).not.toContain('{proxy+}');
   });

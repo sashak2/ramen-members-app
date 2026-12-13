@@ -6,6 +6,7 @@ import {
   createAppStore,
   dynamoGetItem,
   dynamoQuery,
+  lazyAppStore,
   type GetItem,
   type QueryItems,
 } from '../../src/lib/store';
@@ -140,6 +141,78 @@ describe('createAppStore', () => {
       'Invalid userId',
     );
     expect(queries).toHaveLength(0);
+  });
+});
+
+describe('createAppStore: staff profiles (M8.2)', () => {
+  const STAFF = '01JF0000000000000000000002';
+
+  it("reads a staff member's profile from STAFF#<id> / PROFILE", async () => {
+    const { store, reads } = fakeTable({
+      [`STAFF#${STAFF}|PROFILE`]: {
+        type: 'STAFF',
+        userId: STAFF,
+        displayName: 'Aki',
+        branchIds: ['br1', 'br2'],
+      },
+    });
+    expect(await store('AppTable-test').getStaffProfile(STAFF)).toStrictEqual({
+      displayName: 'Aki',
+      branchIds: ['br1', 'br2'],
+    });
+    expect(reads).toStrictEqual([
+      {
+        tableName: 'AppTable-test',
+        key: { PK: `STAFF#${STAFF}`, SK: 'PROFILE' },
+      },
+    ]);
+  });
+
+  it('answers null when there is no profile', async () => {
+    expect(await fakeTable({}).store().getStaffProfile(STAFF)).toBeNull();
+  });
+
+  it('a broken profile throws (never reaches a route)', async () => {
+    const { store } = fakeTable({
+      [`STAFF#${STAFF}|PROFILE`]: { displayName: 'Aki', branchIds: [] },
+    });
+    await expect(store().getStaffProfile(STAFF)).rejects.toThrow(
+      'Invalid staff profile',
+    );
+  });
+
+  it('never reads with a bad user id', async () => {
+    const { store, reads } = fakeTable({});
+    await expect(store().getStaffProfile(`${STAFF}#X`)).rejects.toThrow(
+      'Invalid userId',
+    );
+    expect(reads).toHaveLength(0);
+  });
+});
+
+describe('lazyAppStore', () => {
+  it('makes the store on first use, then reuses it', () => {
+    const before = process.env.APP_TABLE;
+    process.env.APP_TABLE = 'AppTable-test';
+    try {
+      const get = lazyAppStore();
+      expect(get()).toBe(get()); // toBe: the very same object
+    } finally {
+      // Put the setting back as it was, so other tests aren't affected.
+      if (before === undefined) delete process.env.APP_TABLE;
+      else process.env.APP_TABLE = before;
+    }
+  });
+
+  it('reads APP_TABLE only when first used (so a handler file can load without it)', () => {
+    const before = process.env.APP_TABLE;
+    delete process.env.APP_TABLE;
+    try {
+      const get = lazyAppStore(); // no error yet
+      expect(get).toThrow('APP_TABLE is not set');
+    } finally {
+      if (before !== undefined) process.env.APP_TABLE = before;
+    }
   });
 });
 
