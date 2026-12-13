@@ -83,10 +83,10 @@ async function main(): Promise<void> {
   });
 
   // 2. The member and staff routes must refuse a call with no token (M4.2;
-  //    me/card since M6.1, me/ping removed in M6.3). API Gateway answers 401
-  //    itself, so this proves the authorizer is on (and that the route
-  //    exists: a missing one is 404).
-  for (const route of ['me/card', 'staff/ping']) {
+  //    me/card since M6.1, me/ping removed in M6.3, me/qr since M7.2).
+  //    API Gateway answers 401 itself, so this proves the authorizer is on
+  //    (and that the route exists: a missing one is 404).
+  for (const route of ['me/card', 'me/qr', 'staff/ping']) {
     await retry(`GET /${route} without a token is refused`, async () => {
       const response = await fetch(`${apiUrl}${route}`, {
         signal: AbortSignal.timeout(10_000),

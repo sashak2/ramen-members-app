@@ -1,6 +1,11 @@
 // The two real API functions, called the way API Gateway calls them.
 import { describe, expect, it, vi } from 'vitest';
 import { createApiHandler } from '../src/lib/handler';
+import {
+  qrKeyFromSecret,
+  verifyQrToken,
+  type QrKey,
+} from '../src/lib/qr-token';
 import { SEED_CONFIG } from '../src/lib/seed-data';
 import type { AppStore } from '../src/lib/store';
 import { handler as realMemberHandler, memberRoutes } from '../src/member';
@@ -168,6 +173,149 @@ describe('GET /me/card', () => {
     const result = await api(fakeEvent('GET /me/card', undefined));
     expect(result.statusCode).toBe(401);
     expect(asked).toHaveLength(0);
+  });
+});
+
+describe('GET /me/qr', () => {
+  const KEY = qrKeyFromSecret('test-only-qr-key-0123456789abcdefghijklmn');
+
+  /**
+   * A member API whose CONFIG says qrSeconds = 75 (not the default 60, and
+   * odd, so rounding half of it down (37) or up (38) gives different answers).
+   */
+  function qrApi(
+    getQrKey: () => Promise<QrKey> = async () => KEY,
+    qrSeconds = 75,
+  ) {
+    const lines: string[] = [];
+    let keyReads = 0;
+    const api = createApiHandler({
+      fn: 'member-api',
+      routes: memberRoutes(
+        () => ({
+          ...fakeStore,
+          getShopConfig: async () => ({ ...SEED_CONFIG, qrSeconds }),
+        }),
+        () => NOW,
+        () => {
+          keyReads += 1;
+          return getQrKey();
+        },
+      ),
+      write: (line) => lines.push(line),
+    });
+    return { api, lines, keyReads: () => keyReads };
+  }
+
+  it("answers a signed token for the caller, valid for CONFIG's qrSeconds", async () => {
+    const { api } = qrApi();
+    const result = await api(fakeEvent('GET /me/qr', memberClaims()));
+
+    expect(result.statusCode).toBe(200);
+    expect(result.headers).toMatchObject({ 'cache-control': 'no-store' });
+    const body = bodyOf(result) as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toStrictEqual([
+      'expiresAt',
+      'refreshSeconds',
+      'token',
+    ]);
+    // 06:30:00 UTC + 75 s, from the server's clock.
+    expect(body.expiresAt).toBe('2026-12-12T06:31:15.000Z');
+    expect(body.refreshSeconds).toBe(37); // half of 75, rounded down
+    // The staff side (M9) will accept it, for THIS member.
+    expect(verifyQrToken(body.token, KEY, NOW)).toMatchObject({
+      ok: true,
+      memberId: MEMBER_ID,
+    });
+  });
+
+  it("a token for staff carries the staff member's own id", async () => {
+    const { api } = qrApi();
+    const result = await api(fakeEvent('GET /me/qr', staffClaims()));
+    const { token } = bodyOf(result) as { token: string };
+    expect(verifyQrToken(token, KEY, NOW)).toMatchObject({
+      memberId: STAFF_ID,
+    });
+  });
+
+  it('gives a different token on every call', async () => {
+    const { api } = qrApi();
+    const tokens = new Set<unknown>();
+    for (let i = 0; i < 3; i += 1) {
+      const result = await api(fakeEvent('GET /me/qr', memberClaims()));
+      tokens.add((bodyOf(result) as { token: unknown }).token);
+    }
+    expect(tokens.size).toBe(3);
+  });
+
+  it('logs no token, no token id and no member id', async () => {
+    const { api, lines } = qrApi();
+    const result = await api(fakeEvent('GET /me/qr', memberClaims()));
+    const { token } = bodyOf(result) as { token: string };
+    const tokenId = token.split('.')[3];
+
+    const line = lines.find((l) => l.includes('qr issued'));
+    // Named validSeconds: a field name containing "qr" is always
+    // [redacted] by the safe logger, even a harmless number.
+    expect(JSON.parse(line ?? '{}')).toMatchObject({
+      validSeconds: 75,
+      route: 'GET /me/qr',
+    });
+    const all = lines.join('\n');
+    expect(all).not.toContain('rq1.');
+    expect(all).not.toContain(tokenId);
+    expect(all).not.toContain(MEMBER_ID);
+  });
+
+  it('refreshes after at least 1 second, even if qrSeconds is 1', async () => {
+    const { api } = qrApi(async () => KEY, 1);
+    const result = await api(fakeEvent('GET /me/qr', memberClaims()));
+    expect(bodyOf(result)).toMatchObject({ refreshSeconds: 1 });
+  });
+
+  it('answers 401 without a token, and never reads the key', async () => {
+    const { api, keyReads } = qrApi();
+    const result = await api(fakeEvent('GET /me/qr', undefined));
+    expect(result.statusCode).toBe(401);
+    expect(keyReads()).toBe(0);
+  });
+
+  it('answers 500 when the key cannot be read (no secret in the answer)', async () => {
+    const { api, lines } = qrApi(async () => {
+      throw new Error('AccessDeniedException: not allowed');
+    });
+    const result = await api(fakeEvent('GET /me/qr', memberClaims()));
+    expect(result.statusCode).toBe(500);
+    expect(bodyOf(result)).toStrictEqual({ error: 'SERVER_ERROR' });
+    expect(lines.join('\n')).toContain('route failed');
+  });
+
+  it('answers 500 when CONFIG has an impossible qrSeconds', async () => {
+    const api = createApiHandler({
+      fn: 'member-api',
+      routes: memberRoutes(
+        () => ({
+          ...fakeStore,
+          getShopConfig: async () => ({ ...SEED_CONFIG, qrSeconds: 6000 }),
+        }),
+        () => NOW,
+        async () => KEY,
+      ),
+      write: () => {},
+    });
+    const result = await api(fakeEvent('GET /me/qr', memberClaims()));
+    expect(result.statusCode).toBe(500);
+  });
+
+  it('the real handler answers 500 (not a crash) without its settings', async () => {
+    delete process.env.APP_TABLE;
+    delete process.env.QR_KEY_SECRET_ARN;
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const result = await realMemberHandler(
+      fakeEvent('GET /me/qr', memberClaims()),
+    );
+    expect(result.statusCode).toBe(500);
+    log.mockRestore();
   });
 });
 
