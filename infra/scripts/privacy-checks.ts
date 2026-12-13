@@ -3,10 +3,13 @@
 // including things that happen later (for example a Lambda that created its own
 // log group, or an email address that reached a log line).
 //
-// Read-only: it only runs "describe", "get" and "list" AWS commands.
-// It reads log events and Cognito users to look for personal data, but it never
-// prints that data: only counts and names of AWS resources.
+// Read-only: it only runs "describe", "get", "list", "filter" and (since M8.4)
+// "scan" AWS commands. It reads log events, Cognito users and staff profiles to
+// look for personal data, but it never prints that data: only counts and names
+// of AWS resources or fields.
+import { isDisplayName } from '../../api/src/lib/items';
 import { Stage } from '../lib/config';
+import { fromTypedItem } from './dynamo-json';
 
 /** Runs one AWS CLI command and returns its JSON answer ({} if it printed nothing). */
 export type Aws = (args: string[]) => Promise<unknown>;
@@ -31,6 +34,18 @@ const ALLOWED_USER_ATTRIBUTES = [
   'email',
   'email_verified',
   'custom:userId',
+];
+
+// The only fields a staff profile may have (M8.1: first name + branch ids).
+const ALLOWED_STAFF_FIELDS = [
+  'PK',
+  'SK',
+  'type',
+  'userId',
+  'displayName',
+  'branchIds',
+  'createdAt',
+  'updatedAt',
 ];
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
@@ -137,6 +152,51 @@ export async function checkStack(
       `${short}: deletion protection ${isProd ? 'on' : 'off'}`,
       protectedTable === isProd,
       String(protectedTable),
+    );
+  }
+
+  // 2b. Staff profiles (M8.4): only a first name and branch ids, never an
+  //     email or anything else. A Scan reads the whole (small) table, but the
+  //     filter sends back only STAFF# items. Field NAMES and counts are
+  //     reported, never a value.
+  const appTables = tables.filter((t) => t.includes('AppTable'));
+  if (appTables.length === 1) {
+    const scanned = (await aws([
+      'dynamodb',
+      'scan',
+      '--table-name',
+      appTables[0],
+      '--filter-expression',
+      'begins_with(PK, :staff)',
+      '--expression-attribute-values',
+      JSON.stringify({ ':staff': { S: 'STAFF#' } }),
+    ])) as { Items?: unknown[] };
+    const profiles = (scanned.Items ?? []).map((item) => fromTypedItem(item));
+    const extraFields = new Set<string>();
+    let badNames = 0;
+    for (const profile of profiles) {
+      for (const field of Object.keys(profile)) {
+        if (!ALLOWED_STAFF_FIELDS.includes(field)) extraFields.add(field);
+      }
+      const name = profile.displayName;
+      if (typeof name !== 'string' || !isDisplayName(name)) badNames += 1;
+    }
+    const problems = [
+      ...(extraFields.size > 0 ? [`also: ${[...extraFields].join(', ')}`] : []),
+      ...(badNames > 0 ? [`${badNames} not a first name`] : []),
+    ];
+    check(
+      'Staff profiles hold only a first name + branches',
+      problems.length === 0,
+      problems.length > 0
+        ? problems.join('; ')
+        : `${profiles.length} profile${profiles.length === 1 ? '' : 's'}`,
+    );
+  } else {
+    check(
+      'Staff profiles hold only a first name + branches',
+      false,
+      `${appTables.length} App tables found`,
     );
   }
 

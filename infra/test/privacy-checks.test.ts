@@ -95,6 +95,21 @@ function fakeAws(stage: 'dev' | 'prod', changes: Record<string, unknown> = {}) {
         DeletionProtection: isProd ? 'ACTIVE' : 'INACTIVE',
       },
     },
+    // Typed JSON, as the AWS CLI answers a scan (M8.4): one staff profile.
+    'dynamodb scan': {
+      Items: [
+        {
+          PK: { S: 'STAFF#01JF0000000000000000000002' },
+          SK: { S: 'PROFILE' },
+          type: { S: 'STAFF' },
+          userId: { S: '01JF0000000000000000000002' },
+          displayName: { S: 'Aki' },
+          branchIds: { L: [{ S: 'br1' }, { S: 'br2' }] },
+          createdAt: { S: '2026-12-13T20:00:00.000Z' },
+          updatedAt: { S: '2026-12-13T20:00:00.000Z' },
+        },
+      ],
+    },
     'cognito-idp list-users': {
       Users: [
         {
@@ -129,16 +144,96 @@ describe.each(['dev', 'prod'] as const)('privacy checks (%s)', (stage) => {
     expect(results.length).toBeGreaterThan(15);
   });
 
-  it('only reads (describe, get, list, filter commands)', async () => {
+  it('only reads (describe, get, list, filter, scan commands)', async () => {
     const { aws, calls } = fakeAws(stage);
     await checkStack(stage, aws, NOW);
     for (const args of calls) {
-      expect(args[1]).toMatch(/^(describe|get|list|filter)-/);
+      expect(args[1]).toMatch(/^((describe|get|list|filter)-|scan$)/);
     }
+  });
+
+  it('scans only the App table, for STAFF# items', async () => {
+    const { aws, calls } = fakeAws(stage);
+    const results = await checkStack(stage, aws, NOW);
+    const scans = calls.filter((args) => args[1] === 'scan');
+    expect(scans).toStrictEqual([
+      [
+        'dynamodb',
+        'scan',
+        '--table-name',
+        `RamenApp-${stage}-AppTable-1`,
+        '--filter-expression',
+        'begins_with(PK, :staff)',
+        '--expression-attribute-values',
+        '{":staff":{"S":"STAFF#"}}',
+      ],
+    ]);
+    expect(
+      results.find((r) => r.name.startsWith('Staff profiles')),
+    ).toStrictEqual({
+      ok: true,
+      name: 'Staff profiles hold only a first name + branches',
+      detail: '1 profile',
+    });
   });
 });
 
 describe('privacy checks find problems', () => {
+  const profile = (extra: Record<string, unknown>) => ({
+    Items: [
+      {
+        PK: { S: 'STAFF#01JF0000000000000000000002' },
+        SK: { S: 'PROFILE' },
+        displayName: { S: 'Aki' },
+        branchIds: { L: [{ S: 'br1' }] },
+        ...extra,
+      },
+    ],
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ['an email field', { email: { S: SECRET_EMAIL } }, 'also: email'],
+    ['a phone field', { phone: { S: '604-555-0100' } }, 'also: phone'],
+    [
+      'an email as the name',
+      { displayName: { S: SECRET_EMAIL } },
+      '1 not a first name',
+    ],
+    ['no name', { displayName: { N: '7' } }, '1 not a first name'],
+  ])(
+    'a staff profile with %s, without printing it',
+    async (_, extra, detail) => {
+      const { aws } = fakeAws('dev', { 'dynamodb scan': profile(extra) });
+      const results = await checkStack('dev', aws, NOW);
+      expect(failed(results)).toEqual([
+        'Staff profiles hold only a first name + branches',
+      ]);
+      const line = results.find((r) => !r.ok)!.detail;
+      expect(line).toBe(detail);
+      expect(line).not.toContain('@');
+    },
+  );
+
+  it('no App table: the staff check fails (it can not look)', async () => {
+    const { aws } = fakeAws('dev', {
+      'cloudformation list-stack-resources': {
+        StackResourceSummaries: [
+          {
+            ResourceType: 'AWS::DynamoDB::Table',
+            PhysicalResourceId: 'RamenApp-dev-LogTable-2',
+          },
+        ],
+      },
+    });
+    const results = await checkStack('dev', aws, NOW);
+    expect(
+      results.find((r) => r.name.startsWith('Staff profiles')),
+    ).toMatchObject({
+      ok: false,
+      detail: '0 App tables found',
+    });
+  });
+
   it('a log group that never expires', async () => {
     const { aws } = fakeAws('dev', {
       'logs describe-log-groups': {
@@ -203,6 +298,21 @@ describe('privacy checks find problems', () => {
 
   it('a user with more personal data than the email', async () => {
     const { aws } = fakeAws('dev', {
+      // Typed JSON, as the AWS CLI answers a scan (M8.4): one staff profile.
+      'dynamodb scan': {
+        Items: [
+          {
+            PK: { S: 'STAFF#01JF0000000000000000000002' },
+            SK: { S: 'PROFILE' },
+            type: { S: 'STAFF' },
+            userId: { S: '01JF0000000000000000000002' },
+            displayName: { S: 'Aki' },
+            branchIds: { L: [{ S: 'br1' }, { S: 'br2' }] },
+            createdAt: { S: '2026-12-13T20:00:00.000Z' },
+            updatedAt: { S: '2026-12-13T20:00:00.000Z' },
+          },
+        ],
+      },
       'cognito-idp list-users': {
         Users: [{ Attributes: [{ Name: 'email' }, { Name: 'phone_number' }] }],
       },
