@@ -1,9 +1,7 @@
 // The member API: routes under /me, for any signed-in member.
 // Read-only (MVP plan): GET /me/card (M6) and GET /me/qr (M7). Neither
 // writes anything: a QR code's single use is recorded by the staff scan (M9).
-import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
-import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { cardView } from './domain/card-view';
 import { localDate } from './domain/local-date';
 import { createApiHandler, type Route } from './lib/handler';
@@ -14,13 +12,7 @@ import {
   secretsManagerReader,
 } from './lib/qr-key';
 import { createQrToken, type QrKey } from './lib/qr-token';
-import {
-  appTableName,
-  createAppStore,
-  dynamoGetItem,
-  dynamoQuery,
-  type AppStore,
-} from './lib/store';
+import { lazyAppStore, type AppStore } from './lib/store';
 
 /** What GET /me/qr answers. */
 export interface QrAnswer {
@@ -90,22 +82,8 @@ export function memberRoutes(
   };
 }
 
-// The real store, made on first use and then reused by later requests in the
-// same Lambda container. `??=` means "set it only if it's still undefined".
-// (Made lazily, not when the file loads, so tests can import this file
-// without APP_TABLE being set.) One DynamoDB client serves both adapters.
-let store: AppStore | undefined;
-const realStore = (): AppStore => {
-  if (!store) {
-    const client = DynamoDBDocumentClient.from(new DynamoDBClient({}));
-    store = createAppStore(
-      appTableName(),
-      dynamoGetItem(client),
-      dynamoQuery(client),
-    );
-  }
-  return store;
-};
+// The real store (DynamoDB), made on first use: see lazyAppStore in store.ts.
+const realStore = lazyAppStore();
 
 // The real QR key, read from Secrets Manager on first use (and then kept for
 // 5 minutes, see qr-key.ts). A function, not a value, so the ARN is read only
