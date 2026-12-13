@@ -1,9 +1,8 @@
 // The Card tab: the member's stamp card (screens 2a–2f) from GET /me/card,
 // the "How rewards work" sheet, and the messages from screen 7.
-// The QR code comes in M7; until then its place shows a short note.
+// The rotating QR code (M7) is drawn by QrPanel, once the card has loaded.
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError, getMyCard, type MemberCard } from '../api';
-import { SignInError } from '../auth/sign-in';
+import { getMyCard, isSessionEnded, type MemberCard } from '../api';
 import {
   NEW_CARD_BANNER,
   nextText,
@@ -15,6 +14,7 @@ import {
 } from '../card-texts';
 import type { WebAppConfig } from '../config';
 import { BrandHeader } from './BrandHeader';
+import { QrPanel } from './QrPanel';
 import { RewardsSheet } from './RewardsSheet';
 
 interface Props {
@@ -69,7 +69,7 @@ export function CardTab({ config, token, fetchFn, onSessionEnded }: Props) {
         });
       } catch (error) {
         if (!active) return;
-        if (sessionEnded(error)) {
+        if (isSessionEnded(error)) {
           onSessionEnded();
           return;
         }
@@ -156,11 +156,12 @@ export function CardTab({ config, token, fetchFn, onSessionEnded }: Props) {
           )}
           <TopBanner card={card} />
           <ResetWarning card={card} />
-          <section className="panel qr-placeholder">
-            <span className="small-muted center">
-              Your QR code comes in the next update of this demo.
-            </span>
-          </section>
+          <QrPanel
+            config={config}
+            token={token}
+            fetchFn={fetchFn}
+            onSessionEnded={onSessionEnded}
+          />
           <Stamps card={card} />
         </>
       )}
@@ -287,14 +288,6 @@ function GiftIcon() {
       <rect x="3" y="8" width="18" height="13" rx="1" />
       <path d="M12 8v13M3 12h18M12 8c-2-4-6-4-6-1s6 1 6 1c2-4 6-4 6-1s-6 1-6 1" />
     </svg>
-  );
-}
-
-/** True when the sign-in has ended: no token any more, or the API says 401. */
-function sessionEnded(error: unknown): boolean {
-  return (
-    (error instanceof SignInError && error.code === 'SIGNED_OUT') ||
-    (error instanceof ApiError && error.status === 401)
   );
 }
 

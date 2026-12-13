@@ -60,6 +60,10 @@ async function showCard(fields: Partial<MemberCard>) {
 
 const text = () => document.body.textContent ?? '';
 
+/** How many times GET /me/card was called. */
+const cardCalls = (fetchFn: ReturnType<typeof vi.fn>) =>
+  fetchFn.mock.calls.filter(([url]) => String(url).endsWith('/me/card')).length;
+
 it('loads the card with the access token, showing "Loading" first', async () => {
   const fetchFn = vi.fn(cardFetch(makeCard({ stamps: 3 })));
   renderCard(fetchFn);
@@ -86,8 +90,21 @@ it('2a: label, count, 10 circles (3 stamped) and the next step', async () => {
   expect(screen.getByText('2 more stamps for a free topping')).toBeTruthy();
   // No banners on a plain card.
   expect(document.querySelector('.banner')).toBeNull();
-  // The QR comes in M7: a note, not a fake code.
-  expect(screen.getByText(/QR code comes in the next update/)).toBeTruthy();
+  // M7.3: the QR code (from GET /me/qr) replaces the old note.
+  expect(text()).not.toContain('QR code comes in the next update');
+  expect(
+    await screen.findByRole('img', { name: 'Member QR code' }),
+  ).toBeTruthy();
+  expect(screen.getByText('Show this when you order')).toBeTruthy();
+});
+
+it('asks for the QR code only after the card has loaded', async () => {
+  const fetchFn = vi.fn(cardFetch(500));
+  renderCard(fetchFn);
+  await screen.findByText('Something went wrong');
+  const urls = fetchFn.mock.calls.map(([url]) => String(url));
+  expect(urls).toStrictEqual(['https://api.example.com/me/card']);
+  expect(screen.queryByRole('img', { name: 'Member QR code' })).toBeNull();
 });
 
 it('draws as many circles as CONFIG says (ramenAt 12)', async () => {
@@ -182,7 +199,8 @@ it('offline: says so without calling the API, and Try again loads the card', asy
   setOnline(true);
   await user.click(screen.getByRole('button', { name: 'Try again' }));
   expect(await screen.findByText('4 of 10 stamps')).toBeTruthy();
-  expect(fetchFn).toHaveBeenCalledTimes(1);
+  // One card call (the QR panel then asks for its code: not counted here).
+  expect(cardCalls(fetchFn)).toBe(1);
 });
 
 it('offline: loads by itself when the network comes back', async () => {
@@ -199,10 +217,10 @@ it('offline: loads by itself when the network comes back', async () => {
 });
 
 it('server error: "Something went wrong" + Try again, logging the status only', async () => {
+  // The first call fails; every later one (card again, then QR) works.
   const fetchFn = vi
-    .fn<typeof fetch>()
-    .mockImplementationOnce(cardFetch(500))
-    .mockImplementationOnce(cardFetch(makeCard({ stamps: 1 })));
+    .fn<typeof fetch>(cardFetch(makeCard({ stamps: 1 })))
+    .mockImplementationOnce(cardFetch(500));
   const user = renderCard(fetchFn);
   const alert = await screen.findByRole('alert');
   expect(alert.textContent).toContain('Something went wrong');

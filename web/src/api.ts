@@ -1,4 +1,5 @@
-// Calls to our own API. Since M6.3: GET /me/card (GET /me/ping is gone).
+// Calls to our own API: GET /me/card (M6.3) and GET /me/qr (M7.3).
+import { SignInError } from './auth/sign-in';
 import type { WebAppConfig } from './config';
 
 /** A reward's state today (worked out by the API with the M3 rules). */
@@ -35,6 +36,17 @@ export class ApiError extends Error {
     super(`API answered HTTP ${status}`);
     this.name = 'ApiError';
   }
+}
+
+/**
+ * True when the sign-in has ended: no token any more (Amplify's refresh token
+ * ran out after 30 days), or the API says 401. Used by the card and the QR.
+ */
+export function isSessionEnded(error: unknown): boolean {
+  return (
+    (error instanceof SignInError && error.code === 'SIGNED_OUT') ||
+    (error instanceof ApiError && error.status === 401)
+  );
 }
 
 /**
@@ -150,4 +162,60 @@ function parseWasReset(
     return null;
   }
   return { stamps: v.stamps as number, rewards: v.rewards as RewardKind[] };
+}
+
+/**
+ * What the app needs from GET /me/qr (M7). The answer also has `expiresAt`,
+ * but the app doesn't use it: it's the SERVER's clock, and a phone's clock
+ * can be minutes off. The app only counts seconds from when it received the
+ * code (see QrPanel). The staff scan checks the real expiry.
+ */
+export interface MemberQr {
+  /** The signed text to draw as a QR code ("rq1.…"). */
+  token: string;
+  /** Ask for a new code after this many seconds (half its life). */
+  refreshSeconds: number;
+}
+
+// Our token format (api/src/lib/qr-token.ts), loosely: the API is the one
+// that checks it properly. This only stops the app drawing junk.
+const QR_TOKEN = /^rq1\.[A-Za-z0-9._-]{1,196}$/;
+
+/** GET /me/qr: a new signed QR code for the signed-in member. */
+export async function getMyQr(
+  config: WebAppConfig,
+  accessToken: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<MemberQr> {
+  const response = await fetchFn(`${config.apiUrl}me/qr`, {
+    headers: { authorization: `Bearer ${accessToken}` },
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    throw new ApiError(response.status);
+  }
+  return parseQr(await response.json());
+}
+
+/** Checks GET /me/qr's answer; the error names fields only, never the token. */
+export function parseQr(body: unknown): MemberQr {
+  const b = (typeof body === 'object' && body !== null ? body : {}) as Record<
+    string,
+    unknown
+  >;
+  const problems: string[] = [];
+  const token = typeof b.token === 'string' ? b.token : '';
+  if (!QR_TOKEN.test(token)) problems.push('token');
+  const refresh = b.refreshSeconds;
+  // 1 to 150 seconds (the API allows qrSeconds up to 300).
+  const refreshOk =
+    typeof refresh === 'number' &&
+    Number.isInteger(refresh) &&
+    refresh >= 1 &&
+    refresh <= 150;
+  if (!refreshOk) problems.push('refreshSeconds');
+  if (problems.length > 0) {
+    throw new Error(`GET /me/qr answered bad fields: ${problems.join(', ')}`);
+  }
+  return { token, refreshSeconds: refresh as number };
 }
