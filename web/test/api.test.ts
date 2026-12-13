@@ -1,8 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, getMyCard, parseCard } from '../src/api';
-import { maskEmail } from '../src/auth/sign-in';
+import {
+  ApiError,
+  getMyCard,
+  getMyQr,
+  isSessionEnded,
+  parseCard,
+  parseQr,
+} from '../src/api';
+import { maskEmail, SignInError } from '../src/auth/sign-in';
 import type { WebAppConfig } from '../src/config';
-import { makeCard } from './card-fixture';
+import { makeCard, makeQr } from './card-fixture';
 
 const CONFIG: WebAppConfig = {
   stage: 'dev',
@@ -124,5 +131,78 @@ describe('maskEmail', () => {
     ['@example.com', '•••'],
   ])('%s → %s', (input, expected) => {
     expect(maskEmail(input)).toBe(expected);
+  });
+});
+
+describe('getMyQr', () => {
+  it('calls GET /me/qr with the access token and keeps token + refreshSeconds', async () => {
+    const fetchFn = answer(200, makeQr(1, 30));
+    await expect(getMyQr(CONFIG, 'token-123', fetchFn)).resolves.toStrictEqual({
+      token: makeQr(1).token,
+      refreshSeconds: 30,
+    });
+    expect(fetchFn).toHaveBeenCalledWith('https://api.example.com/me/qr', {
+      headers: { authorization: 'Bearer token-123' },
+      cache: 'no-store',
+    });
+  });
+
+  it('throws ApiError with the status on an error answer', async () => {
+    await expect(
+      getMyQr(CONFIG, 't', answer(500, { error: 'SERVER_ERROR' })),
+    ).rejects.toStrictEqual(new ApiError(500));
+  });
+});
+
+describe('parseQr', () => {
+  const good = makeQr(1, 30);
+
+  it.each([1, 30, 150])('accepts refreshSeconds %s', (refreshSeconds) => {
+    expect(parseQr({ ...good, refreshSeconds }).refreshSeconds).toBe(
+      refreshSeconds,
+    );
+  });
+
+  it.each([
+    ['refreshSeconds 0', { ...good, refreshSeconds: 0 }, 'refreshSeconds'],
+    ['refreshSeconds 151', { ...good, refreshSeconds: 151 }, 'refreshSeconds'],
+    ['refreshSeconds 1.5', { ...good, refreshSeconds: 1.5 }, 'refreshSeconds'],
+    [
+      'refreshSeconds as text',
+      { ...good, refreshSeconds: '30' },
+      'refreshSeconds',
+    ],
+    ['no token', { refreshSeconds: 30 }, 'token'],
+    ['a web address', { ...good, token: 'https://evil.example/' }, 'token'],
+    [
+      'another version',
+      { ...good, token: good.token.replace('rq1.', 'rq2.') },
+      'token',
+    ],
+    ['a space inside', { ...good, token: `${good.token} x` }, 'token'],
+    ['too long', { ...good, token: `rq1.${'A'.repeat(197)}` }, 'token'],
+    ['not an object', 'rq1.abc', 'token, refreshSeconds'],
+  ])('refuses %s, naming the field only', (_name, body, fields) => {
+    expect(() => parseQr(body)).toThrow(
+      `GET /me/qr answered bad fields: ${fields}`,
+    );
+  });
+
+  it('never puts the token in the error', () => {
+    const bad = { ...good, refreshSeconds: 0 };
+    expect(() => parseQr(bad)).not.toThrow('rq1.');
+  });
+});
+
+describe('isSessionEnded', () => {
+  it.each([
+    ['a 401', new ApiError(401), true],
+    ['no token any more', new SignInError('SIGNED_OUT', 'x'), true],
+    ['a 403', new ApiError(403), false],
+    ['a 500', new ApiError(500), false],
+    ['another sign-in error', new SignInError('UNEXPECTED_STEP', 'x'), false],
+    ['a network error', new TypeError('Failed to fetch'), false],
+  ])('%s → %s', (_name, error, ended) => {
+    expect(isSessionEnded(error)).toBe(ended);
   });
 });

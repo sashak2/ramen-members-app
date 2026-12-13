@@ -32,6 +32,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** How many times GET /me/card was called (the QR panel's calls not counted). */
+const cardCalls = (fetchFn: ReturnType<typeof vi.fn>) =>
+  fetchFn.mock.calls.filter(([url]) => String(url).endsWith('/me/card')).length;
+
 function card(status = 200) {
   return vi.fn(cardFetch(status === 200 ? makeCard({ stamps: 3 }) : status));
 }
@@ -89,7 +93,7 @@ it('Card tab: shows the card from GET /me/card', async () => {
   const fetchFn = card();
   renderHome({ fetchFn });
   expect(await screen.findByText('3 of 10 stamps')).toBeTruthy();
-  expect(fetchFn).toHaveBeenCalledTimes(1);
+  expect(cardCalls(fetchFn)).toBe(1);
 });
 
 it('loads the card once, not again when the email arrives (stable callbacks)', async () => {
@@ -99,7 +103,7 @@ it('loads the card once, not again when the email arrives (stable callbacks)', a
   // The email arrives after the card started loading and re-renders
   // MemberHome; the card must not be loaded a second time.
   await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(fetchFn).toHaveBeenCalledTimes(1);
+  expect(cardCalls(fetchFn)).toBe(1);
 });
 
 it('when the sign-in ended: forgets the tokens, then tells the app', async () => {
