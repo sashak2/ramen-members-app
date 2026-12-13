@@ -7,7 +7,7 @@
 import type { Card, Reward, RewardKind } from '../domain/card';
 import { isLocalDate, type LocalDate } from '../domain/local-date';
 import { assertValidRules, type Rules } from '../domain/rules';
-import { CARD_PREFIX, checkBranchId } from './keys';
+import { CARD_PREFIX, checkBranchId, checkUserId, staffKey } from './keys';
 
 /**
  * The CONFIG / RULES item. `extends Rules` = everything in Rules, plus these
@@ -31,6 +31,17 @@ export interface Branch {
   timeZone: string;
   /** false = closed: staff can't choose it on the tablet. */
   active: boolean;
+}
+
+/**
+ * A STAFF#<userId> / PROFILE item (M8): what the staff screens and the log
+ * show about a staff member. Written by the add-staff script on the laptop.
+ */
+export interface StaffProfile {
+  /** First name only (privacy plan), shown on the tablet and in the admin log. */
+  displayName: string;
+  /** The branches this person works at, e.g. ['br1', 'br2']. */
+  branchIds: string[];
 }
 
 /** A raw item: field names to values we haven't checked yet. */
@@ -239,4 +250,84 @@ function parseReward(item: RawItem, p: Problems): Reward {
   const usedOn = p.optionalDate(item, 'usedOn');
   if (usedOn !== undefined) reward.usedOn = usedOn;
   return reward;
+}
+
+// ----- Staff profiles (M8) -----
+
+/** At most this many branches per staff member (a sanity limit). */
+export const MAX_STAFF_BRANCHES = 20;
+
+// A first name: starts with a letter, then letters, spaces, "-", "'" or ".",
+// at most 20 characters. \p{L} = any letter in any language (é, ñ, 太…);
+// \p{M} = accent marks written as separate characters. The `u` flag turns
+// these on. No digits and no "@", so an email address can never be saved here.
+const DISPLAY_NAME = /^\p{L}[\p{L}\p{M}' .-]{0,19}$/u;
+
+/** True for a first name the profile accepts, like "Aki" or "Mary-Ann". */
+export function isDisplayName(value: string): boolean {
+  return DISPLAY_NAME.test(value) && value === value.trim();
+}
+
+/** Checks a STAFF / PROFILE item. Throws if it's broken. */
+export function parseStaffProfile(item: RawItem): StaffProfile {
+  const p = new Problems();
+  const displayName = p.text(item, 'displayName');
+  if (displayName && !isDisplayName(displayName)) {
+    p.list.push('displayName must be a first name (letters, at most 20)');
+  }
+  const branchIds = staffBranchIds(item.branchIds, p);
+  p.throwIfAny('staff profile');
+  return { displayName, branchIds };
+}
+
+/** branchIds: a list of 1 to 20 different branch codes. */
+function staffBranchIds(value: unknown, p: Problems): string[] {
+  // Array.isArray narrows `unknown` to `unknown[]`; every() then checks
+  // each element's type, so TypeScript knows it's a string[] afterwards.
+  if (
+    !Array.isArray(value) ||
+    !value.every((id): id is string => typeof id === 'string')
+  ) {
+    p.list.push('branchIds must be a list of branch codes');
+    return [];
+  }
+  if (value.length < 1 || value.length > MAX_STAFF_BRANCHES) {
+    p.list.push(`branchIds must have 1 to ${MAX_STAFF_BRANCHES} branches`);
+  }
+  for (const id of value) {
+    try {
+      checkBranchId(id);
+    } catch {
+      p.list.push('branchIds has an invalid branch code');
+      break; // one message is enough
+    }
+  }
+  // A Set keeps each value once: fewer elements = there was a duplicate.
+  if (new Set(value).size !== value.length) {
+    p.list.push('branchIds must not repeat a branch');
+  }
+  return value;
+}
+
+/**
+ * The full STAFF / PROFILE item for a staff member, ready to save.
+ * It checks the profile with the same parser that reads it back, so the
+ * script can never write an item the API would refuse.
+ */
+export function staffProfileItem(
+  userId: string,
+  profile: StaffProfile,
+  times: { createdAt: Date; updatedAt: Date },
+): RawItem {
+  const item: RawItem = {
+    ...staffKey(checkUserId(userId)),
+    type: 'STAFF',
+    userId,
+    displayName: profile.displayName,
+    branchIds: [...profile.branchIds], // a copy: the item doesn't share the caller's list
+    createdAt: times.createdAt.toISOString(),
+    updatedAt: times.updatedAt.toISOString(),
+  };
+  parseStaffProfile(item); // throws on a bad name or branch list
+  return item;
 }
