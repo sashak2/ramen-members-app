@@ -105,4 +105,18 @@ describe('web service worker', () => {
     expect(sw).toContain('createHandlerBoundToURL("index.html")');
     expect(sw).toContain(String.raw`{denylist:[/^\/config\.json$/]}`);
   });
+
+  // M9.3: the staff camera file (jsQR) is its own file, loaded only by the
+  // scan screen; phones must not pre-download it with the rest of the app.
+  it('pre-downloads the app but not the staff camera file', () => {
+    const assets = fs.readdirSync(
+      path.join(__dirname, '../../web/dist/assets'),
+    );
+    const camera = assets.filter((f) => /^CameraView-.*\.js$/.test(f));
+    const main = assets.filter((f) => /^index-.*\.js$/.test(f));
+    expect(camera).toHaveLength(1);
+    expect(main).toHaveLength(1);
+    expect(sw).toContain(`assets/${main[0]}`);
+    expect(sw).not.toContain(camera[0]);
+  });
 });

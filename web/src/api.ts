@@ -1,5 +1,5 @@
-// Calls to our own API: GET /me/card (M6.3), GET /me/qr (M7.3) and
-// GET /staff/me (M8.3).
+// Calls to our own API: GET /me/card (M6.3), GET /me/qr (M7.3),
+// GET /staff/me (M8.3) and POST /staff/scan (M9.3).
 import { SignInError } from './auth/sign-in';
 import type { WebAppConfig } from './config';
 
@@ -321,4 +321,116 @@ export function parseStaffMe(body: unknown): StaffMe {
     );
   }
   return { displayName: name as string, branches };
+}
+
+/**
+ * What POST /staff/scan answers (M9): the member's card as the staff screen
+ * shows it (screen 5). The same shape as StaffCardView in
+ * api/src/domain/staff-card-view.ts: no email, no member id.
+ */
+export interface StaffCard {
+  /** The branch's date today. */
+  today: string;
+  label: string;
+  stamps: number;
+  toppingAt: number;
+  ramenAt: number;
+  topping: RewardState;
+  ramen: RewardState;
+  toppingEndsWithCard: boolean;
+  visitedToday: boolean;
+  freeRamenToday: boolean;
+  lastVisitOn: string | null;
+  wasReset: boolean;
+}
+
+/** What the tablet sends: the text read from the QR code + its branch. */
+export interface ScanRequest {
+  token: string;
+  branchId: string;
+}
+
+/**
+ * POST /staff/scan: the server checks the code (signature, expiry, used
+ * once) and the tablet's branch, then answers the member's card. Refusals
+ * come back as ApiError with our code: QR_EXPIRED, QR_ALREADY_USED,
+ * NOT_A_MEMBER_CARD (422 / 409), NOT_YOUR_BRANCH, NO_STAFF_PROFILE (403).
+ */
+export async function scanMemberQr(
+  config: WebAppConfig,
+  accessToken: string,
+  request: ScanRequest,
+  fetchFn: typeof fetch = fetch,
+): Promise<StaffCard> {
+  const response = await fetchFn(`${config.apiUrl}staff/scan`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      'content-type': 'application/json',
+    },
+    // Only the two fields the server reads, never more.
+    body: JSON.stringify({ token: request.token, branchId: request.branchId }),
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    throw await apiErrorFrom(response);
+  }
+  return parseStaffCard(await response.json());
+}
+
+/** Checks POST /staff/scan's answer; the error names fields only. */
+export function parseStaffCard(body: unknown): StaffCard {
+  const b = (typeof body === 'object' && body !== null ? body : {}) as Record<
+    string,
+    unknown
+  >;
+  const problems: string[] = [];
+  const whole = (name: string, min: number): number => {
+    const v = b[name];
+    if (typeof v === 'number' && Number.isInteger(v) && v >= min) return v;
+    problems.push(name);
+    return min;
+  };
+  const date = (name: string): string => {
+    const v = b[name];
+    if (typeof v === 'string' && DATE.test(v)) return v;
+    problems.push(name);
+    return '';
+  };
+  const yesNo = (name: string): boolean => {
+    if (typeof b[name] === 'boolean') return b[name];
+    problems.push(name);
+    return false;
+  };
+  const reward = (name: string): RewardState => {
+    const v = b[name];
+    if (REWARD_STATES.includes(v as RewardState)) return v as RewardState;
+    problems.push(name);
+    return 'NOT_UNLOCKED';
+  };
+  const label = b.label;
+  if (typeof label !== 'string' || label === '') problems.push('label');
+
+  const card: StaffCard = {
+    today: date('today'),
+    label: typeof label === 'string' ? label : '',
+    stamps: whole('stamps', 0),
+    toppingAt: whole('toppingAt', 1),
+    ramenAt: whole('ramenAt', 1),
+    topping: reward('topping'),
+    ramen: reward('ramen'),
+    toppingEndsWithCard: yesNo('toppingEndsWithCard'),
+    visitedToday: yesNo('visitedToday'),
+    freeRamenToday: yesNo('freeRamenToday'),
+    lastVisitOn: b.lastVisitOn === null ? null : date('lastVisitOn'),
+    wasReset: yesNo('wasReset'),
+  };
+  if (card.stamps > card.ramenAt) problems.push('stamps');
+  if (problems.length > 0) {
+    // Field NAMES only: the values are the member's data.
+    throw new Error(
+      `POST /staff/scan answered bad fields: ${problems.join(', ')}`,
+    );
+  }
+  return card;
 }
