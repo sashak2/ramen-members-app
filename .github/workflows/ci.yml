@@ -29,6 +29,16 @@ jobs:
     env:
       # Don't send CDK CLI usage data from CI.
       CDK_DISABLE_CLI_TELEMETRY: 'true'
+    # M10.1: DynamoDB Local (AWS's own DynamoDB engine for tests) runs next to
+    # this job as a Docker "service container". GitHub starts it before the
+    # first step and maps its port 8000 to the runner's localhost:8000.
+    # Pinned to a digest (like the actions' commit SHAs): the tag 3.3.2 is for
+    # people, the sha256 makes sure we always get exactly the same image.
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local:3.3.2@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
+        ports:
+          - 8000:8000
     steps:
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,6 +65,12 @@ jobs:
 
       - name: Test api
         run: npm test -w @ramen/api
+
+      # M10.1: the tests in api/test-db/ talk to the DynamoDB Local container.
+      - name: Test api against DynamoDB Local
+        run: npm run test:db -w @ramen/api
+        env:
+          DYNAMODB_ENDPOINT: http://localhost:8000
 
       # M5.1: the web app's own tests (config.json checks; screens from M5.3).
       - name: Test web
