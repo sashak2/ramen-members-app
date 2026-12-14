@@ -27,6 +27,7 @@ const fakeStore: AppStore = {
   getBranch: async () => null,
   getCard: async () => null,
   getStaffProfile: async () => null,
+  claimQrToken: async () => true,
 };
 const memberApi = createApiHandler({
   fn: 'member-api',

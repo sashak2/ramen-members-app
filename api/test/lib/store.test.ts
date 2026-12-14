@@ -5,17 +5,21 @@ import {
   appTableName,
   createAppStore,
   dynamoGetItem,
+  dynamoPutIfNew,
   dynamoQuery,
   lazyAppStore,
   type GetItem,
+  type PutIfNew,
   type QueryItems,
 } from '../../src/lib/store';
 
-// A fake table: items by "PK|SK". It records which keys were read and which
-// queries were made, and answers a query like DynamoDB: same PK, SK prefix.
+// A fake table: items by "PK|SK". It records which keys were read, which
+// queries were made and what was written, answers a query like DynamoDB
+// (same PK, SK prefix), and writes "if new" like a conditional Put.
 function fakeTable(items: Record<string, Record<string, unknown>>) {
   const reads: { tableName: string; key: Key }[] = [];
   const queries: { tableName: string; pk: string; skPrefix: string }[] = [];
+  const writes: { tableName: string; item: Record<string, unknown> }[] = [];
   const getItem: GetItem = async (tableName, key) => {
     reads.push({ tableName, key });
     return items[`${key.PK}|${key.SK}`];
@@ -30,8 +34,16 @@ function fakeTable(items: Record<string, Record<string, unknown>>) {
       })
       .map(([k, item]) => ({ PK: pk, SK: k.split('|')[1], ...item }));
   };
-  const store = (tableName = 't') => createAppStore(tableName, getItem, query);
-  return { getItem, query, reads, queries, store };
+  const putIfNew: PutIfNew = async (tableName, item) => {
+    const k = `${String(item.PK)}|${String(item.SK)}`;
+    if (items[k]) return false;
+    items[k] = item;
+    writes.push({ tableName, item });
+    return true;
+  };
+  const store = (tableName = 't') =>
+    createAppStore(tableName, getItem, query, putIfNew);
+  return { getItem, query, reads, queries, writes, store };
 }
 
 const MEMBER = '01JF0000000000000000000001';
@@ -190,6 +202,57 @@ describe('createAppStore: staff profiles (M8.2)', () => {
   });
 });
 
+describe('createAppStore: QR guard (M9.2)', () => {
+  const STAFF = '01JF0000000000000000000002';
+  const scan = {
+    tokenId: 'AbCd_EfGh-IjKlMn',
+    memberId: MEMBER,
+    staffId: STAFF,
+    branchId: 'br1',
+    scannedAt: new Date('2026-12-14T19:31:50Z'),
+    tokenExpiresAt: new Date('2026-12-14T19:32:30Z'),
+  };
+
+  it('writes the guard item to the right table on the first scan', async () => {
+    const { store, writes } = fakeTable({});
+    expect(await store('AppTable-test').claimQrToken(scan)).toBe(true);
+    expect(writes).toStrictEqual([
+      {
+        tableName: 'AppTable-test',
+        item: {
+          PK: 'QR#AbCd_EfGh-IjKlMn',
+          SK: 'QR',
+          type: 'QR',
+          memberId: MEMBER,
+          scannedBy: STAFF,
+          branchId: 'br1',
+          scannedAt: '2026-12-14T19:31:50.000Z',
+          expiresAt: 1797276750 + 60,
+        },
+      },
+    ]);
+  });
+
+  it('answers false for a code that was scanned before (nothing written)', async () => {
+    const { store, writes } = fakeTable({});
+    const shop = store();
+    expect(await shop.claimQrToken(scan)).toBe(true);
+    // Another tablet, another staff member: still the same code.
+    expect(
+      await shop.claimQrToken({ ...scan, staffId: MEMBER, branchId: 'br2' }),
+    ).toBe(false);
+    expect(writes).toHaveLength(1);
+  });
+
+  it('never writes with a bad id', async () => {
+    const { store, writes } = fakeTable({});
+    await expect(
+      store().claimQrToken({ ...scan, tokenId: 'AbCd#EfGh-IjKlMn' }),
+    ).rejects.toThrow('Invalid QR token id');
+    expect(writes).toHaveLength(0);
+  });
+});
+
 describe('lazyAppStore', () => {
   it('makes the store on first use, then reuses it', () => {
     const before = process.env.APP_TABLE;
@@ -289,6 +352,43 @@ describe('dynamoQuery (the AWS adapter)', () => {
     expect(await dynamoQuery(client)('T', 'MEMBER#X', 'CARD')).toStrictEqual(
       [],
     );
+  });
+});
+
+describe('dynamoPutIfNew (the AWS adapter)', () => {
+  const ITEM = { PK: 'QR#x', SK: 'QR', type: 'QR' };
+
+  it('sends one PutCommand that only writes when the key is new', async () => {
+    const send = vi.fn().mockResolvedValue({});
+    const client = { send } as unknown as DynamoDBDocumentClient;
+
+    expect(await dynamoPutIfNew(client)('T', ITEM)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].input).toStrictEqual({
+      TableName: 'T',
+      Item: ITEM,
+      ConditionExpression: 'attribute_not_exists(PK)',
+    });
+  });
+
+  it('answers false when DynamoDB says the item already exists', async () => {
+    const error = Object.assign(new Error('The conditional request failed'), {
+      name: 'ConditionalCheckFailedException',
+    });
+    const client = {
+      send: vi.fn().mockRejectedValue(error),
+    } as unknown as DynamoDBDocumentClient;
+    expect(await dynamoPutIfNew(client)('T', ITEM)).toBe(false);
+  });
+
+  it('passes every other error on (e.g. no permission)', async () => {
+    const error = Object.assign(new Error('not authorized'), {
+      name: 'AccessDeniedException',
+    });
+    const client = {
+      send: vi.fn().mockRejectedValue(error),
+    } as unknown as DynamoDBDocumentClient;
+    await expect(dynamoPutIfNew(client)('T', ITEM)).rejects.toBe(error);
   });
 });
 

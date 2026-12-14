@@ -16,7 +16,7 @@
 
 import {
   GetSecretValueCommand,
-  type SecretsManagerClient,
+  SecretsManagerClient,
 } from '@aws-sdk/client-secrets-manager';
 import { qrKeyFromSecret, type QrKey } from './qr-token';
 
@@ -76,5 +76,25 @@ export function cachedQrKey(
         loading = undefined; // done (or failed): the next call may read again
       });
     return loading;
+  };
+}
+
+/**
+ * The real key for a Lambda function: read from Secrets Manager on first
+ * use, then cached as above. A function, not a value, so QR_KEY_SECRET_ARN
+ * is read only when a request needs the key (tests and a file that only
+ * imports the handler don't need it). `async`: a missing setting becomes a
+ * rejected Promise (500 from the handler), never a crash while loading.
+ * Used by the member API (signs codes) and, since M9.2, the staff API
+ * (checks them), so both read the key the same way.
+ */
+export function lazyQrKey(): () => Promise<QrKey> {
+  let getKey: (() => Promise<QrKey>) | undefined;
+  return async () => {
+    getKey ??= cachedQrKey(
+      qrKeySecretArn(),
+      secretsManagerReader(new SecretsManagerClient({})),
+    );
+    return getKey();
   };
 }

@@ -23,6 +23,7 @@ export const SEED_FUNCTION_ID = 'AWS679f53fac002430cb0da5b7982bd2287';
 interface Statement {
   Action: string | string[];
   Resource: unknown;
+  Condition?: unknown;
 }
 interface PolicyProps {
   Roles: unknown[];
@@ -42,6 +43,8 @@ export function dynamoStatements(template: Template) {
       roles: JSON.stringify(props.Roles),
       actions: [statement.Action].flat().sort(),
       resource: JSON.stringify(statement.Resource),
+      // The IAM condition, if any (M9.2: PutItem only on QR#… keys).
+      condition: statement.Condition,
     }));
   });
 }
