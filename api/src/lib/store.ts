@@ -1,14 +1,18 @@
-// Reading the RamenApp table ("ports and adapters"):
+// Reading (and, since M9.2, one small write to) the RamenApp table
+// ("ports and adapters"):
 //   - AppStore is the PORT: what the routes may ask for, in our own words.
-//   - dynamoGetItem and dynamoQuery are the ADAPTERS: the only parts that
-//     talk to AWS.
-// Tests pass a fake getItem and query, so they need no AWS; M10 adds DynamoDB Local
-// for the write transactions.
+//   - dynamoGetItem, dynamoQuery and dynamoPutIfNew are the ADAPTERS: the
+//     only parts that talk to AWS.
+// Tests pass fakes, so they need no AWS; M10 adds DynamoDB Local for the
+// write transactions.
+// The member function gets the same store, but its IAM role has no
+// PutItem, so the member API stays read-only even if a bug called the write.
 
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import {
   DynamoDBDocumentClient,
   GetCommand,
+  PutCommand,
   QueryCommand,
 } from '@aws-sdk/lib-dynamodb';
 import type { Card } from '../domain/card';
@@ -17,7 +21,9 @@ import {
   parseCard,
   parseShopConfig,
   parseStaffProfile,
+  qrGuardItem,
   type Branch,
+  type QrScan,
   type RawItem,
   type ShopConfig,
   type StaffProfile,
@@ -44,7 +50,13 @@ export type QueryItems = (
   skPrefix: string,
 ) => Promise<RawItem[]>;
 
-/** What the API reads from the RamenApp table. */
+/**
+ * Writes an item only if no item with the same key exists yet.
+ * true = written; false = an item was already there (nothing changed).
+ */
+export type PutIfNew = (tableName: string, item: RawItem) => Promise<boolean>;
+
+/** What the API reads from (and writes to) the RamenApp table. */
 export interface AppStore {
   getShopConfig(): Promise<ShopConfig>;
   /** null = no such branch (e.g. a tablet set up for a deleted branch). */
@@ -53,12 +65,18 @@ export interface AppStore {
   getCard(userId: string): Promise<Card | null>;
   /** A staff member's profile (M8); null = not set up by add-staff yet. */
   getStaffProfile(userId: string): Promise<StaffProfile | null>;
+  /**
+   * Records one scan of a QR code (M9.2): writes its QR#<tokenId> guard if
+   * this code was never scanned. true = first scan; false = used before.
+   */
+  claimQrToken(scan: QrScan): Promise<boolean>;
 }
 
 export function createAppStore(
   tableName: string,
   getItem: GetItem,
   query: QueryItems,
+  putIfNew: PutIfNew,
 ): AppStore {
   return {
     getShopConfig: async () =>
@@ -76,6 +94,8 @@ export function createAppStore(
       const item = await getItem(tableName, staffKey(userId));
       return item ? parseStaffProfile(item) : null;
     },
+    // qrGuardItem() checks every id first, like the key builders.
+    claimQrToken: async (scan) => putIfNew(tableName, qrGuardItem(scan)),
   };
 }
 
@@ -129,10 +149,43 @@ export function dynamoQuery(
 }
 
 /**
+ * The real "write if new": a PutItem with a CONDITION. DynamoDB checks
+ * `attribute_not_exists(PK)` and writes in one step, so two tablets scanning
+ * the same code at the same moment can't both win: exactly one write
+ * succeeds, the other gets ConditionalCheckFailedException.
+ * (An expired guard that TTL hasn't deleted yet still counts as "exists":
+ * fine, because its QR code has expired too.)
+ */
+export function dynamoPutIfNew(
+  client = DynamoDBDocumentClient.from(new DynamoDBClient({})),
+): PutIfNew {
+  return async (tableName, item) => {
+    try {
+      await client.send(
+        new PutCommand({
+          TableName: tableName,
+          Item: item,
+          ConditionExpression: 'attribute_not_exists(PK)',
+        }),
+      );
+      return true;
+    } catch (error) {
+      // Checked by name, so it works whichever copy of the SDK made the error.
+      if (
+        (error as { name?: unknown }).name === 'ConditionalCheckFailedException'
+      ) {
+        return false;
+      }
+      throw error; // anything else (throttling, no permission…) is a real error
+    }
+  };
+}
+
+/**
  * The real store for a Lambda function, made on first use and then reused by
  * later requests in the same container. Made lazily (not when the file
  * loads), so tests can import a handler without APP_TABLE being set.
- * One DynamoDB client serves both adapters. (Moved here from member.ts in
+ * One DynamoDB client serves all three adapters. (Moved here from member.ts in
  * M8.2, so the staff function uses the same code.)
  */
 export function lazyAppStore(): () => AppStore {
@@ -144,6 +197,7 @@ export function lazyAppStore(): () => AppStore {
         appTableName(),
         dynamoGetItem(client),
         dynamoQuery(client),
+        dynamoPutIfNew(client),
       );
     }
     return store;

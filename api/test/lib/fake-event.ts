@@ -25,13 +25,19 @@ export function staffClaims(extra: Claims = {}): Claims {
   });
 }
 
-/** An event for a route key like 'GET /me/card'. Claims undefined = no authorizer. */
+/**
+ * An event for a route key like 'GET /me/card'. Claims undefined = no
+ * authorizer. `body` is the request body as API Gateway passes it (text).
+ */
 export function fakeEvent(
   routeKey: string,
   claims: Claims | undefined,
+  body?: string,
 ): APIGatewayProxyEventV2WithJWTAuthorizer {
   return {
     routeKey,
+    body,
+    isBase64Encoded: false,
     requestContext: {
       requestId: 'req-test-1',
       authorizer: claims ? { jwt: { claims, scopes: [] } } : undefined,

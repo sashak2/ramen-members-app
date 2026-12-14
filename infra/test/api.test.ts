@@ -51,6 +51,7 @@ describe.each(STAGES)('API (%s)', (stage) => {
       'GET /me/card',
       'GET /me/qr',
       'GET /staff/me',
+      'POST /staff/scan',
     ]);
     expect(keys.join(' ')).not.toContain('{proxy+}');
   });

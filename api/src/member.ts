@@ -1,16 +1,11 @@
 // The member API: routes under /me, for any signed-in member.
 // Read-only (MVP plan): GET /me/card (M6) and GET /me/qr (M7). Neither
 // writes anything: a QR code's single use is recorded by the staff scan (M9).
-import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import { cardView } from './domain/card-view';
 import { localDate } from './domain/local-date';
 import { createApiHandler, type Route } from './lib/handler';
 import { json } from './lib/http';
-import {
-  cachedQrKey,
-  qrKeySecretArn,
-  secretsManagerReader,
-} from './lib/qr-key';
+import { lazyQrKey } from './lib/qr-key';
 import { createQrToken, type QrKey } from './lib/qr-token';
 import { lazyAppStore, type AppStore } from './lib/store';
 
@@ -84,20 +79,8 @@ export function memberRoutes(
 
 // The real store (DynamoDB), made on first use: see lazyAppStore in store.ts.
 const realStore = lazyAppStore();
-
-// The real QR key, read from Secrets Manager on first use (and then kept for
-// 5 minutes, see qr-key.ts). A function, not a value, so the ARN is read only
-// when a request needs the key (tests don't set QR_KEY_SECRET_ARN).
-// `async`: a missing setting then becomes a rejected Promise (500), never an
-// error thrown while the card read is already running.
-let qrKey: (() => Promise<QrKey>) | undefined;
-async function realQrKey(): Promise<QrKey> {
-  qrKey ??= cachedQrKey(
-    qrKeySecretArn(),
-    secretsManagerReader(new SecretsManagerClient({})),
-  );
-  return qrKey();
-}
+// The real QR key (Secrets Manager, cached 5 minutes): see lazyQrKey.
+const realQrKey = lazyQrKey();
 
 export const handler = createApiHandler({
   fn: 'member-api',

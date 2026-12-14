@@ -48,8 +48,8 @@ export class Api extends Construct {
     // Both API functions read the RamenApp table (M4.4). Least privilege:
     // only GetItem (one item by key) and Query (one member's items), only on
     // this table. Not grantReadData(): it also allows Scan (read the WHOLE
-    // table) and stream reads, which we never need. Writes come in M10
-    // (staff only); the member API stays read-only.
+    // table) and stream reads, which we never need. The member API stays
+    // read-only; the staff API gets its writes below, step by step.
     for (const fn of [memberFn, staffFn]) {
       fn.addEnvironment('APP_TABLE', props.appTable.tableName);
       fn.addToRolePolicy(
@@ -79,16 +79,35 @@ export class Api extends Construct {
       },
       removalPolicy: RemovalPolicy.DESTROY,
     });
-    // Only the member function may read it (to sign), and only this secret.
-    // Not qrKey.grantRead(): that also allows DescribeSecret, which we don't
-    // need. The staff function gets the same permission in M9 (to check).
-    // The secret uses the AWS managed key "aws/secretsmanager", which any
-    // role allowed to read the secret may use, so no KMS permission is needed.
-    memberFn.addEnvironment('QR_KEY_SECRET_ARN', qrKey.secretArn);
-    memberFn.addToRolePolicy(
+    // The member function reads it to SIGN codes (M7.2), the staff function
+    // to CHECK them (M9.2). Only GetSecretValue, only this secret. Not
+    // qrKey.grantRead(): that also allows DescribeSecret, which we don't
+    // need. The secret uses the AWS managed key "aws/secretsmanager", which
+    // any role allowed to read the secret may use, so no KMS permission is needed.
+    for (const fn of [memberFn, staffFn]) {
+      fn.addEnvironment('QR_KEY_SECRET_ARN', qrKey.secretArn);
+      fn.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ['secretsmanager:GetSecretValue'],
+          resources: [qrKey.secretArn],
+        }),
+      );
+    }
+
+    // The scan's single-use guard (M9.2): the staff function may PutItem,
+    // but ONLY items whose partition key starts with "QR#". The condition
+    // key dynamodb:LeadingKeys is the partition key of the item being
+    // written; "ForAllValues:StringLike" with 'QR#*' refuses any other key,
+    // so even a bug can't write a card, a CONFIG or a staff profile.
+    // (UpdateItem, DeleteItem and the stamp transaction come in M10, on
+    // their own, with their own test changes.)
+    staffFn.addToRolePolicy(
       new iam.PolicyStatement({
-        actions: ['secretsmanager:GetSecretValue'],
-        resources: [qrKey.secretArn],
+        actions: ['dynamodb:PutItem'],
+        resources: [props.appTable.tableArn],
+        conditions: {
+          'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['QR#*'] },
+        },
       }),
     );
 
@@ -156,6 +175,16 @@ export class Api extends Construct {
       // API Gateway also checks the group (M4.3): the token's "scope" claim
       // must contain ramen/staff, which only staff tokens have. A member
       // gets 403 from API Gateway; the function checks the group again.
+      authorizationScopes: [STAFF_SCOPE],
+    });
+    // A tablet scanned a member's QR code (M9.2): checks the code, the
+    // branch and single use, and answers the member's stamps and rewards.
+    // POST, because it changes something (it uses up the code).
+    httpApi.addRoutes({
+      path: '/staff/scan',
+      methods: [apigw.HttpMethod.POST],
+      integration: staff,
+      authorizer,
       authorizationScopes: [STAFF_SCOPE],
     });
 
