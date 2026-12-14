@@ -202,16 +202,21 @@ export function StaffHome({
     );
   }
   // The tablet's branch must be one of this person's open branches. (The
-  // server checks it again for every scan from M9: this is only for the screen.)
+  // server checks it again for every scan since M9.2: this is only for the screen.)
   const mine = me.branches.find((b) => b.branchId === tabletBranch.branchId);
   return (
     <ScanScreen
+      config={config}
       displayName={me.displayName}
+      branchId={tabletBranch.branchId}
       branchName={mine?.name ?? tabletBranch.name}
       problem={mine ? null : notYourBranch(tabletBranch.name)}
+      token={session.token}
       onChangeBranch={() => setChanging(true)}
       onSignOut={onSignOut}
       signingOut={signingOut}
+      onSessionEnded={endSession}
+      fetchFn={fetchFn}
     />
   );
 }

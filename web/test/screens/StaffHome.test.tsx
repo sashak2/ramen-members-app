@@ -8,6 +8,17 @@ import { SignInError } from '../../src/auth/sign-in';
 import type { WebAppConfig } from '../../src/config';
 import { StaffHome, type StaffSession } from '../../src/screens/StaffHome';
 import { TABLET_BRANCH_KEY } from '../../src/staff/tablet-branch';
+import { fakeCamera, fakeVideoElement } from './camera-fakes';
+
+// M9.3: jsdom has no canvas, so the picture's pixels can't be read here;
+// readQr (jsQR) is replaced by a fake that "sees" the code. Everything else
+// on the path (StaffHome → ScanScreen → CameraView's own canvas code) is real.
+// vi.hoisted: vi.mock runs before the imports, so its values must too.
+const qr = vi.hoisted(() => ({ text: null as string | null }));
+vi.mock('../../src/staff/qr-reader', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/staff/qr-reader')>()),
+  readQr: () => qr.text,
+}));
 
 const CONFIG: WebAppConfig = {
   stage: 'dev',
@@ -109,7 +120,7 @@ describe('first time on this tablet (no branch saved): 8b', () => {
 });
 
 describe('a branch is saved on this tablet', () => {
-  it('goes straight to the scan screen (the camera comes in M9)', async () => {
+  it('goes straight to the scan screen with the camera (M9.3)', async () => {
     saveBranch('br1', 'Branch 1');
     show(staffMe(200));
     expect(
@@ -117,15 +128,15 @@ describe('a branch is saved on this tablet', () => {
         name: 'Aki at Branch 1. Change branch',
       }),
     ).toBeTruthy();
-    expect(
-      screen.getByText(
-        'The camera scanner comes in the next update of this demo.',
-      ),
-    ).toBeTruthy();
+    // jsdom has no camera API (like an http:// page), so the camera view
+    // says so; a real browser shows the camera (ScanScreen / CameraView tests).
+    // findBy (waits): the camera view sets its message in an effect, just
+    // after the render that drew the chip (getBy failed now and then).
+    expect(await screen.findByText('Camera not available')).toBeTruthy();
     expect(
       screen.getByText('No QR (phone dead or offline)? No stamp this visit.'),
     ).toBeTruthy();
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText('Not set up for this branch')).toBeNull();
   });
 
   it('shows the name from the API (a renamed branch), not the saved one', async () => {
@@ -319,5 +330,74 @@ describe('sign out', () => {
     const user = show(staffMe(200));
     await user.click(await screen.findByRole('button', { name: 'Sign out' }));
     await vi.waitFor(() => expect(onSignedOut).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('a scan from staff mode (M9.3 wiring)', () => {
+  it('sends the TABLET’s branch id and the staff token, then shows screen 5', async () => {
+    saveBranch('br2', 'Branch 2');
+    fakeVideoElement();
+    vi.spyOn(HTMLVideoElement.prototype, 'videoWidth', 'get').mockReturnValue(
+      1280,
+    );
+    vi.spyOn(HTMLVideoElement.prototype, 'videoHeight', 'get').mockReturnValue(
+      720,
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: () => {},
+      getImageData: () => ({
+        data: new Uint8ClampedArray(4),
+        width: 1,
+        height: 1,
+      }),
+    } as unknown as CanvasRenderingContext2D);
+    const camera = fakeCamera();
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: camera.media,
+      configurable: true,
+    });
+    try {
+      const card = {
+        today: '2026-12-14',
+        label: '1st card',
+        stamps: 2,
+        toppingAt: 5,
+        ramenAt: 10,
+        topping: 'NOT_UNLOCKED',
+        ramen: 'NOT_UNLOCKED',
+        toppingEndsWithCard: false,
+        visitedToday: false,
+        freeRamenToday: false,
+        lastVisitOn: null,
+        wasReset: false,
+      };
+      const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith('staff/me')) {
+          return new Response(JSON.stringify(ME), { status: 200 });
+        }
+        expect(url).toBe('https://api.example.com/staff/scan');
+        expect(init?.headers).toMatchObject({
+          authorization: 'Bearer staff-token',
+        });
+        expect(JSON.parse(init?.body as string)).toStrictEqual({
+          token: 'rq1.the-code',
+          branchId: 'br2',
+        });
+        return new Response(JSON.stringify(card), { status: 200 });
+      });
+      show(fetchFn as unknown as ReturnType<typeof staffMe>);
+      await screen.findByText('Point the camera at the member’s QR code');
+
+      qr.text = 'rq1.the-code';
+      expect(
+        await screen.findByRole('heading', { name: 'Member’s card' }),
+      ).toBeTruthy();
+      expect(screen.getByText('No visits yet')).toBeTruthy();
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+    } finally {
+      qr.text = null;
+      // Back to jsdom's default: no camera API.
+      Reflect.deleteProperty(navigator, 'mediaDevices');
+    }
   });
 });

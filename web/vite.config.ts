@@ -52,6 +52,11 @@ export default defineConfig({
         // app's index.html. Opening /config.json in a tab is a navigation
         // too, so leave that one to the network: the real file is shown.
         navigateFallbackDenylist: [/^\/config\.json$/],
+        // M9.3: don't pre-download the staff camera file (jsQR, ~50 KB
+        // compressed) on every phone. It is loaded only when the scan screen
+        // opens, and staff mode needs the internet anyway. The first pattern
+        // is Workbox's own default, kept because this list replaces it.
+        globIgnores: ['**/node_modules/**/*', 'assets/CameraView-*.js'],
       },
       manifest: {
         name: 'Ramen Shop Members',
