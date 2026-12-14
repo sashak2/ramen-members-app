@@ -98,4 +98,40 @@ member** turns the camera on again. Adding the stamp comes in M10.
   then tap Try again. On Windows also check Settings → Privacy & security →
   Camera.
 
+## Testing with DynamoDB Local (M10)
+
+The tests in `api/test-db/` run against **DynamoDB Local**, AWS's own
+DynamoDB engine for testing, on your computer (no AWS account, no cost).
+They check what fakes can't: conditional writes and, from M10.3, the stamp
+transaction. They are kept out of `npm test`, so the normal tests stay fast
+and need no Java.
+
+One-time setup on Windows (Java 21 + DynamoDB Local 3.x, no Docker):
+
+```powershell
+winget install --id Microsoft.OpenJDK.21 -e
+# Download https://d1ni2b6xgvw0s0.cloudfront.net/v2.x/dynamodb_local_latest.zip
+# (and its .sha256), check it, unzip to C:\tools\dynamodb-local
+```
+
+Each time, in a separate PowerShell window (leave it open; Ctrl+C stops it):
+
+```powershell
+cd C:\tools\dynamodb-local
+java "-Djava.library.path=./DynamoDBLocal_lib" -jar DynamoDBLocal.jar -inMemory -port 8000
+```
+
+Then, in the repo:
+
+```powershell
+npm run test:db -w @ramen/api
+```
+
+`-inMemory` keeps nothing on disk: stopping it deletes every table. Each test
+file makes its own tables with random names and deletes them afterwards. The
+tests only talk to `localhost` / `127.0.0.1` (`DYNAMODB_ENDPOINT`, default
+`http://localhost:8000`) with made-up keys, never to real AWS. In CI the same
+tests run against AWS's `amazon/dynamodb-local` Docker image (a service
+container in `ci.yml`).
+
 More docs: `docs/`.
