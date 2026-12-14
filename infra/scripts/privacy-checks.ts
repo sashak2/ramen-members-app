@@ -36,6 +36,21 @@ const ALLOWED_USER_ATTRIBUTES = [
   'custom:userId',
 ];
 
+// The only fields a QR guard may have (M9.1: random ids, a branch, times).
+const ALLOWED_QR_GUARD_FIELDS = [
+  'PK',
+  'SK',
+  'type',
+  'memberId',
+  'scannedBy',
+  'branchId',
+  'scannedAt',
+  'expiresAt',
+];
+// A guard's TTL may be at most this long after its scan: the longest QR
+// code (MAX_QR_SECONDS 300) plus the 60 s margin, plus a little clock slack.
+const MAX_QR_GUARD_SECONDS = 300 + 60 + 60;
+
 // The only fields a staff profile may have (M8.1: first name + branch ids).
 const ALLOWED_STAFF_FIELDS = [
   'PK',
@@ -160,18 +175,23 @@ export async function checkStack(
   //     filter sends back only STAFF# items. Field NAMES and counts are
   //     reported, never a value.
   const appTables = tables.filter((t) => t.includes('AppTable'));
-  if (appTables.length === 1) {
+  // One Scan with a filter: DynamoDB still reads the whole (small) table,
+  // but sends back only the items whose key starts with `prefix`.
+  const scanPrefix = async (name: string, prefix: string) => {
     const scanned = (await aws([
       'dynamodb',
       'scan',
       '--table-name',
       appTables[0],
       '--filter-expression',
-      'begins_with(PK, :staff)',
+      `begins_with(PK, :${name})`,
       '--expression-attribute-values',
-      JSON.stringify({ ':staff': { S: 'STAFF#' } }),
+      JSON.stringify({ [`:${name}`]: { S: prefix } }),
     ])) as { Items?: unknown[] };
-    const profiles = (scanned.Items ?? []).map((item) => fromTypedItem(item));
+    return (scanned.Items ?? []).map((item) => fromTypedItem(item));
+  };
+  if (appTables.length === 1) {
+    const profiles = await scanPrefix('staff', 'STAFF#');
     const extraFields = new Set<string>();
     let badNames = 0;
     for (const profile of profiles) {
@@ -195,6 +215,47 @@ export async function checkStack(
   } else {
     check(
       'Staff profiles hold only a first name + branches',
+      false,
+      `${appTables.length} App tables found`,
+    );
+  }
+
+  // 2c. QR guards (M9.4): one per scanned code, only random ids, a branch
+  //     and times, and each one expires (TTL) a few minutes after its scan.
+  //     Guards whose time is over wait for TTL (usually a few days), so the
+  //     count can be more than zero. Field NAMES and counts only.
+  if (appTables.length === 1) {
+    const guards = await scanPrefix('qr', 'QR#');
+    const extraFields = new Set<string>();
+    let badExpiry = 0;
+    for (const guard of guards) {
+      for (const field of Object.keys(guard)) {
+        if (!ALLOWED_QR_GUARD_FIELDS.includes(field)) extraFields.add(field);
+      }
+      const scannedAt = Date.parse(String(guard.scannedAt));
+      const expiresAt = guard.expiresAt;
+      // A bad scan time is NaN, and every comparison with NaN is false, so
+      // such a guard counts as bad too. `typeof` lets TypeScript do the math.
+      const okExpiry =
+        typeof expiresAt === 'number' &&
+        expiresAt * 1000 > scannedAt &&
+        expiresAt * 1000 - scannedAt <= MAX_QR_GUARD_SECONDS * 1000;
+      if (!okExpiry) badExpiry += 1;
+    }
+    const problems = [
+      ...(extraFields.size > 0 ? [`also: ${[...extraFields].join(', ')}`] : []),
+      ...(badExpiry > 0 ? [`${badExpiry} without a short expiry`] : []),
+    ];
+    check(
+      'QR guards hold only ids, a branch and times',
+      problems.length === 0,
+      problems.length > 0
+        ? problems.join('; ')
+        : `${guards.length} guard${guards.length === 1 ? '' : 's'}`,
+    );
+  } else {
+    check(
+      'QR guards hold only ids, a branch and times',
       false,
       `${appTables.length} App tables found`,
     );
