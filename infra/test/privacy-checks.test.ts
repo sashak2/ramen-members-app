@@ -96,7 +96,7 @@ function fakeAws(stage: 'dev' | 'prod', changes: Record<string, unknown> = {}) {
       },
     },
     // Typed JSON, as the AWS CLI answers a scan (M8.4): one staff profile.
-    'dynamodb scan': {
+    'dynamodb scan STAFF#': {
       Items: [
         {
           PK: { S: 'STAFF#01JF0000000000000000000002' },
@@ -107,6 +107,21 @@ function fakeAws(stage: 'dev' | 'prod', changes: Record<string, unknown> = {}) {
           branchIds: { L: [{ S: 'br1' }, { S: 'br2' }] },
           createdAt: { S: '2026-12-13T20:00:00.000Z' },
           updatedAt: { S: '2026-12-13T20:00:00.000Z' },
+        },
+      ],
+    },
+    // M9.4: one QR guard, scanned 10 s ago, expiring 70 s after its scan.
+    'dynamodb scan QR#': {
+      Items: [
+        {
+          PK: { S: 'QR#AbCd_EfGh-IjKlMn' },
+          SK: { S: 'QR' },
+          type: { S: 'QR' },
+          memberId: { S: '01JF0000000000000000000001' },
+          scannedBy: { S: '01JF0000000000000000000002' },
+          branchId: { S: 'br1' },
+          scannedAt: { S: '2026-12-14T19:31:50.000Z' },
+          expiresAt: { N: String(Date.parse('2026-12-14T19:33:00Z') / 1000) },
         },
       ],
     },
@@ -127,7 +142,12 @@ function fakeAws(stage: 'dev' | 'prod', changes: Record<string, unknown> = {}) {
   const calls: string[][] = [];
   const aws: Aws = async (args) => {
     calls.push(args);
-    const key = `${args[0]} ${args[1]}`;
+    let key = `${args[0]} ${args[1]}`;
+    // A scan is answered by the key prefix it filters on (STAFF# or QR#).
+    if (key === 'dynamodb scan') {
+      const values = JSON.parse(args[7]) as Record<string, { S: string }>;
+      key += ` ${Object.values(values)[0].S}`;
+    }
     if (!(key in answers)) throw new Error(`unexpected command: ${key}`);
     return answers[key];
   };
@@ -152,7 +172,7 @@ describe.each(['dev', 'prod'] as const)('privacy checks (%s)', (stage) => {
     }
   });
 
-  it('scans only the App table, for STAFF# items', async () => {
+  it('scans only the App table, for STAFF# and QR# items', async () => {
     const { aws, calls } = fakeAws(stage);
     const results = await checkStack(stage, aws, NOW);
     const scans = calls.filter((args) => args[1] === 'scan');
@@ -167,7 +187,22 @@ describe.each(['dev', 'prod'] as const)('privacy checks (%s)', (stage) => {
         '--expression-attribute-values',
         '{":staff":{"S":"STAFF#"}}',
       ],
+      [
+        'dynamodb',
+        'scan',
+        '--table-name',
+        `RamenApp-${stage}-AppTable-1`,
+        '--filter-expression',
+        'begins_with(PK, :qr)',
+        '--expression-attribute-values',
+        '{":qr":{"S":"QR#"}}',
+      ],
     ]);
+    expect(results.find((r) => r.name.startsWith('QR guards'))).toStrictEqual({
+      ok: true,
+      name: 'QR guards hold only ids, a branch and times',
+      detail: '1 guard',
+    });
     expect(
       results.find((r) => r.name.startsWith('Staff profiles')),
     ).toStrictEqual({
@@ -203,7 +238,9 @@ describe('privacy checks find problems', () => {
   ])(
     'a staff profile with %s, without printing it',
     async (_, extra, detail) => {
-      const { aws } = fakeAws('dev', { 'dynamodb scan': profile(extra) });
+      const { aws } = fakeAws('dev', {
+        'dynamodb scan STAFF#': profile(extra),
+      });
       const results = await checkStack('dev', aws, NOW);
       expect(failed(results)).toEqual([
         'Staff profiles hold only a first name + branches',
@@ -213,6 +250,71 @@ describe('privacy checks find problems', () => {
       expect(line).not.toContain('@');
     },
   );
+
+  const guard = (extra: Record<string, unknown>) => ({
+    Items: [
+      {
+        PK: { S: 'QR#AbCd_EfGh-IjKlMn' },
+        SK: { S: 'QR' },
+        type: { S: 'QR' },
+        memberId: { S: '01JF0000000000000000000001' },
+        scannedBy: { S: '01JF0000000000000000000002' },
+        branchId: { S: 'br1' },
+        scannedAt: { S: '2026-12-14T19:31:50.000Z' },
+        // A 60 s code + the 60 s margin, like the real guards.
+        expiresAt: { N: String(scanned + 120) },
+        ...extra,
+      },
+    ],
+  });
+  // 19:31:50 UTC in Unix seconds, worked out by code (M9.1 lesson 1).
+  const scanned = Date.parse('2026-12-14T19:31:50Z') / 1000;
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ['an email field', { email: { S: SECRET_EMAIL } }, 'also: email'],
+    ['the QR code itself', { token: { S: 'rq1.x' } }, 'also: token'],
+    ['no expiry', { expiresAt: { S: 'soon' } }, '1 without a short expiry'],
+    [
+      'an expiry a day later',
+      { expiresAt: { N: String(scanned + 86400) } },
+      '1 without a short expiry',
+    ],
+    [
+      'an expiry before the scan',
+      { expiresAt: { N: String(scanned - 1) } },
+      '1 without a short expiry',
+    ],
+    [
+      'no scan time',
+      { scannedAt: { S: 'yesterday' } },
+      '1 without a short expiry',
+    ],
+  ])('a QR guard with %s, without printing it', async (_, extra, detail) => {
+    const { aws } = fakeAws('dev', { 'dynamodb scan QR#': guard(extra) });
+    const results = await checkStack('dev', aws, NOW);
+    expect(failed(results)).toEqual([
+      'QR guards hold only ids, a branch and times',
+    ]);
+    const line = results.find((r) => !r.ok)!.detail;
+    expect(line).toBe(detail);
+    expect(line).not.toMatch(/@|rq1/);
+  });
+
+  it('a QR guard expiring exactly 7 minutes after its scan is still fine', async () => {
+    const { aws } = fakeAws('dev', {
+      'dynamodb scan QR#': guard({ expiresAt: { N: String(scanned + 420) } }),
+    });
+    expect(failed(await checkStack('dev', aws, NOW))).toEqual([]);
+  });
+
+  it('no QR guards yet is fine ("0 guards")', async () => {
+    const { aws } = fakeAws('dev', { 'dynamodb scan QR#': { Items: [] } });
+    const results = await checkStack('dev', aws, NOW);
+    expect(results.find((r) => r.name.startsWith('QR guards'))).toMatchObject({
+      ok: true,
+      detail: '0 guards',
+    });
+  });
 
   it('no App table: the staff check fails (it can not look)', async () => {
     const { aws } = fakeAws('dev', {
@@ -229,6 +331,10 @@ describe('privacy checks find problems', () => {
     expect(
       results.find((r) => r.name.startsWith('Staff profiles')),
     ).toMatchObject({
+      ok: false,
+      detail: '0 App tables found',
+    });
+    expect(results.find((r) => r.name.startsWith('QR guards'))).toMatchObject({
       ok: false,
       detail: '0 App tables found',
     });
@@ -299,7 +405,7 @@ describe('privacy checks find problems', () => {
   it('a user with more personal data than the email', async () => {
     const { aws } = fakeAws('dev', {
       // Typed JSON, as the AWS CLI answers a scan (M8.4): one staff profile.
-      'dynamodb scan': {
+      'dynamodb scan STAFF#': {
         Items: [
           {
             PK: { S: 'STAFF#01JF0000000000000000000002' },

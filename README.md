@@ -79,4 +79,23 @@ from `staff`, and delete their `STAFF#…` item in DynamoDB. Their member
 account and card stay; staff mode closes for them within an hour (next
 token refresh).
 
+## Scanning a member's code (M9)
+
+At `/staff`, after choosing the tablet's branch, the scan screen turns the
+camera on (the browser asks once; allow it). Hold the member's Card tab
+15–25 cm in front of the camera: the app reads the code, checks it with the
+API and shows the member's stamps and ready rewards (screen 5). **Scan next
+member** turns the camera on again. Adding the stamp comes in M10.
+
+- The camera only works on `https://` pages and on `localhost`, so test on a
+  phone or tablet with the deployed address (e.g. `https://….cloudfront.net/staff`).
+- Each code works **once** and for 60 seconds; the member's phone shows a new
+  one every 30 seconds. "QR code already used" or "QR code expired": scan the
+  code that is on their screen now.
+- The camera turns off when the screen closes or the tablet sleeps. Pictures
+  never leave the tablet; only the code's text and the tablet's branch are sent.
+- "Camera is off": allow the camera for this site in the browser settings,
+  then tap Try again. On Windows also check Settings → Privacy & security →
+  Camera.
+
 More docs: `docs/`.
