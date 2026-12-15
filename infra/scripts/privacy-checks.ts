@@ -71,6 +71,83 @@ const ALLOWED_STAFF_FIELDS = [
 ];
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+const DAY_SECONDS = 24 * 60 * 60;
+
+// M10.5: the stamp's records (data model "Full attributes"). Field NAMES
+// only; a new field must be added here on purpose, after a privacy look.
+const ALLOWED_VISIT_FIELDS = [
+  'PK',
+  'SK',
+  'type',
+  'memberId',
+  'visitOn',
+  'kind',
+  'branchId',
+  'cardNo',
+  'stampNo',
+  'eventId',
+  'staffId',
+  'at',
+  'lastVisitBefore',
+  'expiresAt',
+];
+const ALLOWED_LOG_FIELDS = [
+  'PK',
+  'SK',
+  'eventId',
+  'at',
+  'day',
+  'action',
+  'memberId',
+  'staffId',
+  'branchId',
+  'cardNo',
+  'stampsBefore',
+  'stampsAfter',
+  'unlocked',
+  'lostRewards',
+  // In the data model for M11 (reward use) and M12 (Undo):
+  'reward',
+  'undoesEventId',
+  'requestId',
+  'GSI1PK',
+  'GSI1SK',
+  'expiresAt',
+];
+// Privacy plan: visits 30 days, log rows 2 months (logDays 60), plus a day
+// of slack. If the shop raises logDays before real use, change this too.
+const MAX_VISIT_SECONDS = (30 + 1) * DAY_SECONDS;
+const MAX_LOG_SECONDS = (60 + 1) * DAY_SECONDS;
+
+/**
+ * Field names outside `allowed`, and how many items don't expire between
+ * their `at` time and `at` + maxSeconds. Values are never reported.
+ */
+function recordProblems(
+  items: Record<string, unknown>[],
+  allowed: readonly string[],
+  maxSeconds: number,
+): string[] {
+  const extraFields = new Set<string>();
+  let badExpiry = 0;
+  for (const item of items) {
+    for (const field of Object.keys(item)) {
+      if (!allowed.includes(field)) extraFields.add(field);
+    }
+    const at = Date.parse(String(item.at));
+    const expiresAt = item.expiresAt;
+    // NaN (no or bad time) fails every comparison, so it counts as bad.
+    const ok =
+      typeof expiresAt === 'number' &&
+      expiresAt * 1000 > at &&
+      expiresAt * 1000 - at <= maxSeconds * 1000;
+    if (!ok) badExpiry += 1;
+  }
+  return [
+    ...(extraFields.size > 0 ? [`also: ${[...extraFields].join(', ')}`] : []),
+    ...(badExpiry > 0 ? [`${badExpiry} without the planned expiry`] : []),
+  ];
+}
 
 // The parts of AWS's answers that we read. Each answer has many more fields;
 // TypeScript only needs to know about the ones we use.
@@ -184,14 +261,20 @@ export async function checkStack(
   const appTables = tables.filter((t) => t.includes('AppTable'));
   // One Scan with a filter: DynamoDB still reads the whole (small) table,
   // but sends back only the items whose key starts with `prefix`.
-  const scanPrefix = async (name: string, prefix: string) => {
+  const scanPrefix = async (
+    name: string,
+    prefix: string,
+    // M10.5: the sort key (VISIT#…) or another table (the log) too.
+    keyName: 'PK' | 'SK' = 'PK',
+    table: string = appTables[0],
+  ) => {
     const scanned = (await aws([
       'dynamodb',
       'scan',
       '--table-name',
-      appTables[0],
+      table,
       '--filter-expression',
-      `begins_with(PK, :${name})`,
+      `begins_with(${keyName}, :${name})`,
       '--expression-attribute-values',
       JSON.stringify({ [`:${name}`]: { S: prefix } }),
     ])) as { Items?: unknown[] };
@@ -265,6 +348,51 @@ export async function checkStack(
       'QR guards hold only ids, a branch and times',
       false,
       `${appTables.length} App tables found`,
+    );
+  }
+
+  // 2d. Visits (M10.5): one per member and day, only ids, a branch, numbers
+  //     and times, expiring within 30 days (privacy plan). Field NAMES and
+  //     counts only.
+  if (appTables.length === 1) {
+    const visits = await scanPrefix('visit', 'VISIT#', 'SK');
+    const problems = recordProblems(
+      visits,
+      ALLOWED_VISIT_FIELDS,
+      MAX_VISIT_SECONDS,
+    );
+    check(
+      'Visits hold only ids, a branch, numbers and times (30 days)',
+      problems.length === 0,
+      problems.length > 0
+        ? problems.join('; ')
+        : `${visits.length} visit${visits.length === 1 ? '' : 's'}`,
+    );
+  } else {
+    check(
+      'Visits hold only ids, a branch, numbers and times (30 days)',
+      false,
+      `${appTables.length} App tables found`,
+    );
+  }
+
+  // 2e. The audit log (M10.5): the same, expiring within 2 months.
+  const logTables = tables.filter((t) => t.includes('LogTable'));
+  if (logTables.length === 1 && appTables.length === 1) {
+    const rows = await scanPrefix('day', 'DAY#', 'PK', logTables[0]);
+    const problems = recordProblems(rows, ALLOWED_LOG_FIELDS, MAX_LOG_SECONDS);
+    check(
+      'Log rows hold only ids, a branch, numbers and times (2 months)',
+      problems.length === 0,
+      problems.length > 0
+        ? problems.join('; ')
+        : `${rows.length} log row${rows.length === 1 ? '' : 's'}`,
+    );
+  } else {
+    check(
+      'Log rows hold only ids, a branch, numbers and times (2 months)',
+      false,
+      `${logTables.length} Log tables found`,
     );
   }
 

@@ -18,7 +18,7 @@ where each promise is checked. There are three kinds of checks:
 | Users store only email + our id                                                                                                                                                                        | `auth.test.ts` (app can't write `userId`)                                                            | yes        |                                                                                                                    |
 | No email address in logs                                                                                                                                                                               | `privacy.test.ts`, `api/test/pre-token.test.ts`                                                      | yes        |                                                                                                                    |
 | Technical logs kept 30 days                                                                                                                                                                            | `privacy.test.ts`                                                                                    | yes        |                                                                                                                    |
-| Audit log 2 months, visits 30 days (TTL)                                                                                                                                                               | `data.test.ts` (TTL on)                                                                              | yes        | TTL values come with the MVP                                                                                       |
+| Audit log 2 months, visits 30 days (TTL)                                                                                                                                                               | `data.test.ts` (TTL on), `api/test/lib/stamp-plan.test.ts` (expiry times)                            | yes        | Live since M10.5: visits expire within 31 days, log rows within 61                                                 |
 | Backups 35 days (point-in-time recovery)                                                                                                                                                               | `data.test.ts`                                                                                       | yes        |                                                                                                                    |
 | No access logs (API, CloudFront, S3)                                                                                                                                                                   | `privacy.test.ts`, `web.test.ts`                                                                     | yes        |                                                                                                                    |
 | Data stays in Canada (ca-central-1)                                                                                                                                                                    | `privacy.test.ts` (SES region)                                                                       | yes        | CloudFront is global: app files only                                                                               |
@@ -45,7 +45,11 @@ where each promise is checked. There are three kinds of checks:
 | Only the staff API writes: `QR#` guards on their own; member items (`MEMBER#`), guard checks and log rows (`DAY#`, add only) only inside the stamp transaction (M10.3); the member API stays read-only | `infra/test/api-data-access.test.ts`                                                                 |            |                                                                                                                    |
 | Camera pictures never leave the tablet; only the code's text and the tablet's branch are sent                                                                                                          | `web/test/staff-scan-api.test.ts`, `web/test/screens/ScanScreen.test.tsx`                            |            | DevTools → Network: one `POST …/staff/scan` per scan; Payload = `token` + `branchId`                               |
 | Members' phones don't download the staff camera code                                                                                                                                                   | `infra/test/web.test.ts` (not in the service worker's list)                                          |            | DevTools → Network on the member card: no `CameraView-….js`                                                        |
-| Delete my data, retention values                                                                                                                                                                       | come with the MVP (M13)                                                                              |            | manager confirms (see plan)                                                                                        |
+| A stamp's records (VISIT, log rows) hold only ids, a branch, numbers and times; never an email or a name                                                                                               | `api/test/lib/stamp-plan.test.ts`, `api/test-db/stamp-transaction.db.test.ts`                        | yes        | M10.5: "Visits hold only …" and "Log rows hold only …"                                                             |
+| Add stamp never sends a member id: it sends the scan id, and the server takes the member from the QR guard                                                                                             | `api/test/lib/stamp.test.ts`, `api/test/staff-stamp.test.ts`, `web/test/staff-scan-api.test.ts`      |            |                                                                                                                    |
+| A stamp's log lines have numbers only (no member, staff, scan or stamp id)                                                                                                                             | `api/test/staff-stamp.test.ts`                                                                       |            |                                                                                                                    |
+| A card change always comes with its log row: one transaction, and IAM allows those writes only inside a transaction                                                                                    | `infra/test/api-data-access.test.ts`, `api/test-db/stamp-transaction.db.test.ts`                     |            |                                                                                                                    |
+| Delete my data                                                                                                                                                                                         | come with the MVP (M13)                                                                              |            | manager confirms (see plan)                                                                                        |
 
 ## Run the live check
 
@@ -55,15 +59,17 @@ npm run privacy-check -w @ramen/infra -- dev
 npm run privacy-check -w @ramen/infra -- prod
 ```
 
-Each line says `PASS` or `FAIL`; the last line counts them (22 checks since
-M9.4: M7.4 added "No QR codes in the logs", M8.4 "Staff profiles hold only a
-first name + branches", which scans the App table for `STAFF#` items, and
-M9.4 "QR guards hold only ids, a branch and times", which scans for `QR#`
-items and also checks each one expires within 17 minutes of its scan (7
-before M10.3). Both
-report only field names and counts. Guards whose time is over wait for TTL,
-usually a few days, so their count can be more than zero). Exit code 0 means
-everything passed. Run it after a change to logging, Cognito or the tables,
+Each line says `PASS` or `FAIL`; the last line counts them (24 checks since
+M10.5: M7.4 added "No QR codes in the logs", M8.4 "Staff profiles hold only a
+first name + branches", which scans the App table for `STAFF#` items, M9.4
+"QR guards hold only ids, a branch and times", which scans for `QR#` items and
+also checks each one expires within 17 minutes of its scan (7 before M10.3),
+and M10.5 "Visits hold only ids, a branch, numbers and times (30 days)"
+(`VISIT#` items, expiring within 31 days) and "Log rows hold only ids, a
+branch, numbers and times (2 months)" (the log table's `DAY#` rows, expiring
+within 61 days). All of them report only field names and counts. Items whose
+time is over wait for TTL, usually a few days, so their count can be more
+than zero). Exit code 0 means everything passed. Run it after a change to logging, Cognito or the tables,
 and before showing the app to anyone.
 
 ## Check the web app by hand (M5.4)
