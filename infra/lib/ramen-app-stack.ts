@@ -54,6 +54,7 @@ export class RamenAppStack extends Stack {
       webClient: auth.webClient,
       webUrl: web.url,
       appTable: data.appTable,
+      logTable: data.logTable,
     });
     new CfnOutput(this, 'ApiUrl', { value: api.url });
 

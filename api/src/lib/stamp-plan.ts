@@ -248,7 +248,7 @@ export interface StampTables {
 }
 
 // The item type the Document client takes in a transaction.
-type TransactItem = NonNullable<
+export type TransactItem = NonNullable<
   TransactWriteCommandInput['TransactItems']
 >[number];
 

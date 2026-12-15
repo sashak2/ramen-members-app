@@ -1,12 +1,11 @@
-// Reading (and, since M9.2, one small write to) the RamenApp table
-// ("ports and adapters"):
+// Reading the RamenApp table, and the staff API's writes ("ports and adapters"):
 //   - AppStore is the PORT: what the routes may ask for, in our own words.
-//   - dynamoGetItem, dynamoQuery and dynamoPutIfNew are the ADAPTERS: the
-//     only parts that talk to AWS.
-// Tests pass fakes, so they need no AWS; M10 adds DynamoDB Local for the
-// write transactions.
-// The member function gets the same store, but its IAM role has no
-// PutItem, so the member API stays read-only even if a bug called the write.
+//   - dynamoGetItem, dynamoQuery, dynamoPutIfNew and dynamoTransactWrite are
+//     the ADAPTERS: the only parts that talk to AWS.
+// Writes: the scan's QR guard (M9.2) and the stamp transaction (M10.3).
+// Unit tests pass fakes; api/test-db/ runs the adapters on DynamoDB Local.
+// The member function gets the same store, but its IAM role allows no
+// writes, so the member API stays read-only even if a bug called one.
 
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import {
@@ -14,28 +13,43 @@ import {
   GetCommand,
   PutCommand,
   QueryCommand,
+  TransactWriteCommand,
 } from '@aws-sdk/lib-dynamodb';
 import type { Card } from '../domain/card';
+import type { LocalDate } from '../domain/local-date';
 import {
   parseBranch,
   parseCard,
+  parseQrGuard,
   parseShopConfig,
   parseStaffProfile,
+  parseStoredCard,
   qrGuardItem,
   type Branch,
+  type QrGuard,
   type QrScan,
   type RawItem,
   type ShopConfig,
   type StaffProfile,
+  type StoredCard,
 } from './items';
 import {
   branchKey,
   CARD_PREFIX,
   CONFIG_KEY,
   memberPk,
+  qrGuardKey,
   staffKey,
+  visitKey,
   type Key,
 } from './keys';
+import {
+  stampTransactItems,
+  type StampInput,
+  type StampPlan,
+  type StampTables,
+  type TransactItem,
+} from './stamp-plan';
 
 /** Reads one item by its key; undefined = no such item. */
 export type GetItem = (
@@ -56,6 +70,44 @@ export type QueryItems = (
  */
 export type PutIfNew = (tableName: string, item: RawItem) => Promise<boolean>;
 
+/**
+ * Sends ONE DynamoDB transaction. `token` is its ClientRequestToken: if the
+ * SDK has to resend the same request (e.g. the answer was lost), DynamoDB
+ * applies it only once.
+ */
+export type TransactWrite = (
+  items: TransactItem[],
+  token: string,
+) => Promise<TransactOutcome>;
+
+export type TransactOutcome =
+  | { ok: true }
+  /** Cancelled: one code per item, in order ('None' = that item was fine). */
+  | { ok: false; reasons: string[] }
+  /** The token was used in the last 10 minutes with DIFFERENT items. */
+  | { ok: false; tokenReused: true };
+
+/** Today's VISIT item, as far as a repeated stamp request needs it. */
+export interface Visit {
+  eventId: string;
+  stampNo: number | null;
+}
+
+/** What happened to a stamp transaction, in the route's words. */
+export type StampWrite =
+  | { ok: true }
+  | {
+      ok: false;
+      /** Which condition failed (several can fail together). */
+      guard: boolean;
+      visit: boolean;
+      card: boolean;
+      /** Another transaction was changing the same item at that moment. */
+      busy: boolean;
+      /** This token was used before with other items (see TransactOutcome). */
+      tokenReused: boolean;
+    };
+
 /** What the API reads from (and writes to) the RamenApp table. */
 export interface AppStore {
   getShopConfig(): Promise<ShopConfig>;
@@ -70,14 +122,39 @@ export interface AppStore {
    * this code was never scanned. true = first scan; false = used before.
    */
   claimQrToken(scan: QrScan): Promise<boolean>;
+  /** The scan's QR guard (M10); null = never scanned, or TTL removed it. */
+  getQrGuard(scanId: string): Promise<QrGuard | null>;
+  /** The card with its version, for the stamp (M10); null = no card yet. */
+  getStoredCard(userId: string): Promise<StoredCard | null>;
+  /** That day's VISIT (M10); null = no visit that day. */
+  getVisit(userId: string, day: LocalDate): Promise<Visit | null>;
+  /**
+   * Sends the stamp as ONE transaction (M10.3). `token` is the
+   * ClientRequestToken (the stamp id, or a variant on a 2nd try).
+   */
+  writeStamp(
+    plan: Extract<StampPlan, { ok: true }>,
+    input: Pick<StampInput, 'scanId' | 'staffId' | 'branch' | 'at'>,
+    token: string,
+  ): Promise<StampWrite>;
 }
 
-export function createAppStore(
-  tableName: string,
-  getItem: GetItem,
-  query: QueryItems,
-  putIfNew: PutIfNew,
-): AppStore {
+/** Where the store reads and writes, and how (the adapters). */
+export interface StoreSetup {
+  appTable: string;
+  /**
+   * The log table's name, asked for only when a stamp is written: the member
+   * function never writes, so it doesn't get LOG_TABLE at all.
+   */
+  logTable: () => string;
+  getItem: GetItem;
+  query: QueryItems;
+  putIfNew: PutIfNew;
+  transactWrite: TransactWrite;
+}
+
+export function createAppStore(setup: StoreSetup): AppStore {
+  const { appTable: tableName, getItem, query, putIfNew } = setup;
   return {
     getShopConfig: async () =>
       parseShopConfig(await getItem(tableName, CONFIG_KEY)),
@@ -96,6 +173,55 @@ export function createAppStore(
     },
     // qrGuardItem() checks every id first, like the key builders.
     claimQrToken: async (scan) => putIfNew(tableName, qrGuardItem(scan)),
+    getQrGuard: async (scanId) => {
+      const item = await getItem(tableName, qrGuardKey(scanId));
+      return item ? parseQrGuard(item) : null;
+    },
+    getStoredCard: async (userId) =>
+      parseStoredCard(await query(tableName, memberPk(userId), CARD_PREFIX)),
+    getVisit: async (userId, day) => {
+      const item = await getItem(tableName, visitKey(userId, day));
+      if (!item) return null;
+      if (typeof item.eventId !== 'string') {
+        throw new Error('Invalid visit: eventId must be text');
+      }
+      return {
+        eventId: item.eventId,
+        stampNo: typeof item.stampNo === 'number' ? item.stampNo : null,
+      };
+    },
+    writeStamp: async (plan, input, token) => {
+      const tables: StampTables = {
+        appTable: tableName,
+        logTable: setup.logTable(),
+      };
+      const outcome = await setup.transactWrite(
+        stampTransactItems(plan, input, tables),
+        token,
+      );
+      if (outcome.ok) return { ok: true };
+      if ('tokenReused' in outcome) {
+        return {
+          ok: false,
+          guard: false,
+          visit: false,
+          card: false,
+          busy: false,
+          tokenReused: true,
+        };
+      }
+      // The order of stampTransactItems: 0 guard, 1 VISIT, 2 CARD, then the
+      // reward and log rows (those have no conditions).
+      const [guard, visit, card] = outcome.reasons;
+      return {
+        ok: false,
+        guard: guard === 'ConditionalCheckFailed',
+        visit: visit === 'ConditionalCheckFailed',
+        card: card === 'ConditionalCheckFailed',
+        busy: outcome.reasons.includes('TransactionConflict'),
+        tokenReused: false,
+      };
+    },
   };
 }
 
@@ -182,10 +308,47 @@ export function dynamoPutIfNew(
 }
 
 /**
+ * The real transaction. TransactWriteItems applies every item or none.
+ * A cancelled transaction (a condition failed, or another transaction was
+ * changing the same item) is an ANSWER, not a crash: it comes back as
+ * `reasons`, one per item, so the route can say what went wrong.
+ */
+export function dynamoTransactWrite(
+  client = DynamoDBDocumentClient.from(new DynamoDBClient({})),
+): TransactWrite {
+  return async (items, token) => {
+    try {
+      await client.send(
+        new TransactWriteCommand({
+          TransactItems: items,
+          ClientRequestToken: token,
+        }),
+      );
+      return { ok: true };
+    } catch (error) {
+      const e = error as {
+        name?: unknown;
+        CancellationReasons?: { Code?: string }[];
+      };
+      if (e.name === 'TransactionCanceledException' && e.CancellationReasons) {
+        return {
+          ok: false,
+          reasons: e.CancellationReasons.map((r) => r.Code ?? 'Unknown'),
+        };
+      }
+      if (e.name === 'IdempotentParameterMismatchException') {
+        return { ok: false, tokenReused: true };
+      }
+      throw error; // throttling, no permission, a bug in the items…
+    }
+  };
+}
+
+/**
  * The real store for a Lambda function, made on first use and then reused by
  * later requests in the same container. Made lazily (not when the file
  * loads), so tests can import a handler without APP_TABLE being set.
- * One DynamoDB client serves all three adapters. (Moved here from member.ts in
+ * One DynamoDB client serves all four adapters. (Moved here from member.ts in
  * M8.2, so the staff function uses the same code.)
  */
 export function lazyAppStore(): () => AppStore {
@@ -193,12 +356,14 @@ export function lazyAppStore(): () => AppStore {
   return () => {
     if (!store) {
       const client = DynamoDBDocumentClient.from(new DynamoDBClient({}));
-      store = createAppStore(
-        appTableName(),
-        dynamoGetItem(client),
-        dynamoQuery(client),
-        dynamoPutIfNew(client),
-      );
+      store = createAppStore({
+        appTable: appTableName(),
+        logTable: () => logTableName(),
+        getItem: dynamoGetItem(client),
+        query: dynamoQuery(client),
+        putIfNew: dynamoPutIfNew(client),
+        transactWrite: dynamoTransactWrite(client),
+      });
     }
     return store;
   };
@@ -208,5 +373,12 @@ export function lazyAppStore(): () => AppStore {
 export function appTableName(env = process.env): string {
   const name = env.APP_TABLE;
   if (!name) throw new Error('APP_TABLE is not set');
+  return name;
+}
+
+/** The log table's name (set by CDK on the staff function only, M10.3). */
+export function logTableName(env = process.env): string {
+  const name = env.LOG_TABLE;
+  if (!name) throw new Error('LOG_TABLE is not set');
   return name;
 }

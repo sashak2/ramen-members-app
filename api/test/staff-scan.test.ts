@@ -17,6 +17,7 @@ import {
   STAFF_ID,
   staffClaims,
 } from './lib/fake-event';
+import { STAMP_METHODS_NOT_USED } from './lib/not-used';
 
 const KEY = qrKeyFromSecret(
   'scan-test-key-0123456789abcdefghijklmnopqrstuvwxyz0123',
@@ -99,6 +100,7 @@ function scanApi(setup: Setup = {}) {
       guards.add(scan.tokenId);
       return true;
     },
+    ...STAMP_METHODS_NOT_USED,
   };
   const api = createApiHandler({
     fn: 'staff-api',
@@ -152,6 +154,9 @@ describe('POST /staff/scan: a good scan', () => {
       freeRamenToday: false,
       lastVisitOn: '2026-12-08',
       wasReset: false,
+      // M10.3 (changed on purpose): the code's token id, which the tablet
+      // sends back with Add stamp. A random id, not the member id.
+      scanId: token.split('.')[3],
     });
     // The card of the member in the QR code, not the staff member's own.
     expect(askedCards).toStrictEqual([MEMBER_ID]);

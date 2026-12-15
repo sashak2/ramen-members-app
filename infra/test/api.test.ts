@@ -5,6 +5,7 @@ import { STAFF_SCOPE } from '../../api/src/lib/scopes';
 import { LOCAL_DEV_ORIGIN } from '../lib/api';
 import { STAGES, Stage } from '../lib/config';
 import { RamenAppStack } from '../lib/ramen-app-stack';
+import { PROTECTED_ROUTES } from '../scripts/protected-routes';
 
 function templateFor(stage: Stage): Template {
   const app = new App();
@@ -52,8 +53,20 @@ describe.each(STAGES)('API (%s)', (stage) => {
       'GET /me/qr',
       'GET /staff/me',
       'POST /staff/scan',
+      'POST /staff/stamp',
     ]);
     expect(keys.join(' ')).not.toContain('{proxy+}');
+  });
+
+  it('the smoke test calls every signed-in route without a token (M10.3)', () => {
+    const signedIn = routes
+      .map((route) => route.Properties.RouteKey as string)
+      .filter((key) => key !== 'GET /health')
+      .sort();
+    const smoked = PROTECTED_ROUTES.map(
+      ([method, route]) => `${method} /${route}`,
+    ).sort();
+    expect(smoked).toStrictEqual(signedIn);
   });
 
   it('needs a Cognito token on every route except GET /health', () => {

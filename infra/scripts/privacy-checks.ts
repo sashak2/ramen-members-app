@@ -7,7 +7,11 @@
 // "scan" AWS commands. It reads log events, Cognito users and staff profiles to
 // look for personal data, but it never prints that data: only counts and names
 // of AWS resources or fields.
-import { isDisplayName } from '../../api/src/lib/items';
+import {
+  isDisplayName,
+  QR_GUARD_MARGIN_SECONDS,
+} from '../../api/src/lib/items';
+import { SCAN_SESSION_SECONDS } from '../../api/src/lib/stamp';
 import { Stage } from '../lib/config';
 import { fromTypedItem } from './dynamo-json';
 
@@ -47,9 +51,12 @@ const ALLOWED_QR_GUARD_FIELDS = [
   'scannedAt',
   'expiresAt',
 ];
-// A guard's TTL may be at most this long after its scan: the longest QR
-// code (MAX_QR_SECONDS 300) plus the 60 s margin, plus a little clock slack.
-const MAX_QR_GUARD_SECONDS = 300 + 60 + 60;
+// A guard's TTL may be at most this long after its scan (M10.3): the scan
+// session (15 min, Add stamp needs it) plus the 60 s margin, plus a minute
+// of slack (rounding, clocks). 17 minutes; it was 7 before M10.3. Taken
+// from the api code, so the check and the app can't disagree.
+export const MAX_QR_GUARD_SECONDS =
+  SCAN_SESSION_SECONDS + QR_GUARD_MARGIN_SECONDS + 60;
 
 // The only fields a staff profile may have (M8.1: first name + branch ids).
 const ALLOWED_STAFF_FIELDS = [
