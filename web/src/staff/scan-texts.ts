@@ -106,8 +106,8 @@ export function canRetrySameCode(error: unknown): boolean {
 // ----- Screen 5: the member's card for staff -----
 
 /**
- * The yellow banner at the top of screen 5, or null. The time and staff
- * name of today's stamp come with M10 (the VISIT item holds them).
+ * The yellow banner at the top of screen 5 (5b), or null. Since M10.4 it
+ * says when and by whom: "This card got a stamp at 12:41 (by Ken)."
  */
 export function visitBanner(card: StaffCard): Message | null {
   if (card.freeRamenToday) {
@@ -117,12 +117,91 @@ export function visitBanner(card: StaffCard): Message | null {
     };
   }
   if (card.visitedToday) {
+    const { visit } = card;
+    let when = 'today';
+    if (visit) {
+      const who = visit.byYou ? 'you' : visit.staffName;
+      when = who ? `at ${visit.time} (by ${who})` : `at ${visit.time}`;
+    }
     return {
       title: 'Already stamped today',
-      text: 'This card got a stamp today. One stamp per visit.',
+      text: `This card got a stamp ${when}. One stamp per visit.`,
     };
   }
   return null;
+}
+
+/**
+ * The Add stamp button on screen 5 (design 5 / 5b): its label, and whether
+ * it can be tapped. The server checks the same rules again.
+ */
+export function addStampButton(card: StaffCard): {
+  label: string;
+  disabled: boolean;
+} {
+  if (card.freeRamenToday) {
+    return { label: 'Free ramen visit: no stamp', disabled: true };
+  }
+  if (card.visitedToday) {
+    return { label: 'Already stamped today', disabled: true };
+  }
+  if (card.stamps >= card.ramenAt) {
+    return { label: 'Card is full', disabled: true };
+  }
+  return { label: 'Add stamp', disabled: false };
+}
+
+/** The 8c messages of Add stamp (M10.4). */
+export const STAMP_MESSAGES = {
+  // The scan is older than 15 minutes (or was never made on this tablet).
+  scanExpired: {
+    title: 'Scan again',
+    text: 'This scan is more than 15 minutes old. Scan the member’s code again.',
+  },
+  // Another tablet stamped this card a moment ago.
+  alreadyStamped: {
+    title: 'Already stamped today',
+    text: 'This card got a stamp today. One stamp per visit.',
+  },
+  cardFull: {
+    title: 'Card is full',
+    text: 'The free ramen comes next. No stamp this visit.',
+  },
+  // Design 8c "No connection": safe, because Try again sends the same stamp id.
+  offline: {
+    title: 'No connection',
+    text: 'Nothing changed yet. Tap Try again: it can’t add a second stamp.',
+  },
+  failed: {
+    title: 'Something went wrong',
+    text: 'The stamp may not be saved. Tap Try again: it can’t add a second stamp.',
+  },
+} satisfies Record<string, Message>;
+
+/** What the tablet shows when Add stamp failed. */
+export function stampErrorMessage(
+  error: unknown,
+  branchName: string,
+): ToneMessage {
+  if (error instanceof ApiError) {
+    switch (error.code) {
+      case 'SCAN_EXPIRED':
+        return { message: STAMP_MESSAGES.scanExpired, tone: 'warn' };
+      case 'ALREADY_VISITED_TODAY':
+        return { message: STAMP_MESSAGES.alreadyStamped, tone: 'warn' };
+      case 'CARD_FULL':
+        return { message: STAMP_MESSAGES.cardFull, tone: 'warn' };
+      case 'NOT_YOUR_BRANCH':
+        return { message: notYourBranch(branchName), tone: 'error' };
+      case 'NO_STAFF_PROFILE':
+        return { message: STAFF_MESSAGES.noProfile, tone: 'error' };
+    }
+    return { message: STAMP_MESSAGES.failed, tone: 'error' };
+  }
+  if (error instanceof TypeError) {
+    return { message: STAMP_MESSAGES.offline, tone: 'warn' };
+  }
+  return { message: STAMP_MESSAGES.failed, tone: 'error' };
 }
 
 /** A note when the card was reset after the long break (screen 5). */

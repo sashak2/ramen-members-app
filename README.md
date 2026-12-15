@@ -84,8 +84,12 @@ token refresh).
 At `/staff`, after choosing the tablet's branch, the scan screen turns the
 camera on (the browser asks once; allow it). Hold the member's Card tab
 15–25 cm in front of the camera: the app reads the code, checks it with the
-API and shows the member's stamps and ready rewards (screen 5). **Scan next
-member** turns the camera on again. Adding the stamp comes in M10.
+API and shows the member's stamps and ready rewards (screen 5). **Add stamp**
+(M10) adds today's stamp: one a day per member at all branches together, and
+the scan stays usable for 15 minutes, so you can take the order first. If the
+connection drops, **Try again** is safe: it sends the same stamp again and
+can't add a second one. **Scan next member** turns the camera on again.
+Using rewards comes in M11, Undo in M12.
 
 - The camera only works on `https://` pages and on `localhost`, so test on a
   phone or tablet with the deployed address (e.g. `https://….cloudfront.net/staff`).

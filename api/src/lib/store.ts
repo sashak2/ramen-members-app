@@ -36,6 +36,7 @@ import {
 import {
   branchKey,
   CARD_PREFIX,
+  checkUserId,
   CONFIG_KEY,
   memberPk,
   qrGuardKey,
@@ -87,10 +88,14 @@ export type TransactOutcome =
   /** The token was used in the last 10 minutes with DIFFERENT items. */
   | { ok: false; tokenReused: true };
 
-/** Today's VISIT item, as far as a repeated stamp request needs it. */
+/** A day's VISIT item, as far as the API needs it. */
 export interface Visit {
   eventId: string;
+  /** The stamp's number on the card; null on a free-ramen visit (M11). */
   stampNo: number | null;
+  /** When and by whom (M10.4: "a stamp at 12:41 (by Ken)"); null if missing. */
+  at: Date | null;
+  staffId: string | null;
 }
 
 /** What happened to a stamp transaction, in the route's words. */
@@ -185,9 +190,16 @@ export function createAppStore(setup: StoreSetup): AppStore {
       if (typeof item.eventId !== 'string') {
         throw new Error('Invalid visit: eventId must be text');
       }
+      const at = typeof item.at === 'string' ? new Date(item.at) : null;
       return {
         eventId: item.eventId,
         stampNo: typeof item.stampNo === 'number' ? item.stampNo : null,
+        // A broken time or id is left out (null), not trusted.
+        at: at && !Number.isNaN(at.getTime()) ? at : null,
+        staffId:
+          typeof item.staffId === 'string' && isUserId(item.staffId)
+            ? item.staffId
+            : null,
       };
     },
     writeStamp: async (plan, input, token) => {
@@ -374,6 +386,15 @@ export function appTableName(env = process.env): string {
   const name = env.APP_TABLE;
   if (!name) throw new Error('APP_TABLE is not set');
   return name;
+}
+
+function isUserId(value: string): boolean {
+  try {
+    checkUserId(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** The log table's name (set by CDK on the staff function only, M10.3). */

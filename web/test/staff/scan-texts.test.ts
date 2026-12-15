@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError, type StaffCard } from '../../src/api';
 import {
+  addStampButton,
   CAMERA_MESSAGES,
   canRetrySameCode,
   lastVisitText,
@@ -9,6 +10,8 @@ import {
   rewardBoxes,
   scanErrorMessage,
   SCAN_MESSAGES,
+  stampErrorMessage,
+  STAMP_MESSAGES,
   stampsLabel,
   visitBanner,
   type RewardBox,
@@ -29,6 +32,7 @@ function card(fields: Partial<StaffCard> = {}): StaffCard {
     freeRamenToday: false,
     lastVisitOn: '2026-12-08',
     wasReset: false,
+    visit: null,
     ...fields,
   };
 }
@@ -229,5 +233,100 @@ describe('rewardBoxes: what screen 5 offers (ramen first)', () => {
     expect(rewardBoxes(card({ ramen: 'NEXT_VISIT' }))[0].text).toBe(
       'Unlocked with today’s stamp. Tell the member it’s ready from their next visit.',
     );
+  });
+});
+
+describe('visitBanner: 5b with the time and who (M10.4)', () => {
+  const visited = (visit: StaffCard['visit']) =>
+    visitBanner(card({ visitedToday: true, lastVisitOn: '2026-12-14', visit }))
+      ?.text;
+
+  it.each<[string, StaffCard['visit'], string]>([
+    [
+      'another staff member',
+      { time: '12:41', staffName: 'Ken', byYou: false },
+      'This card got a stamp at 12:41 (by Ken). One stamp per visit.',
+    ],
+    [
+      'you',
+      { time: '09:05', staffName: 'Aki', byYou: true },
+      'This card got a stamp at 09:05 (by you). One stamp per visit.',
+    ],
+    [
+      'someone unknown',
+      { time: '12:41', staffName: null, byYou: false },
+      'This card got a stamp at 12:41. One stamp per visit.',
+    ],
+    ['no details', null, 'This card got a stamp today. One stamp per visit.'],
+  ])('by %s', (_n, visit, text) => {
+    expect(visited(visit)).toBe(text);
+  });
+});
+
+describe('addStampButton (design 5 / 5b)', () => {
+  it.each<[string, Partial<StaffCard>, string, boolean]>([
+    ['a normal card', {}, 'Add stamp', false],
+    ['stamped today', { visitedToday: true }, 'Already stamped today', true],
+    [
+      'free ramen today',
+      { visitedToday: true, freeRamenToday: true },
+      'Free ramen visit: no stamp',
+      true,
+    ],
+    ['a full card', { stamps: 10 }, 'Card is full', true],
+    // CONFIG's numbers, not 10 (M8 lesson 2).
+    ['full at ramenAt 12', { stamps: 12, ramenAt: 12 }, 'Card is full', true],
+    ['9 of 12', { stamps: 9, ramenAt: 12 }, 'Add stamp', false],
+    // 10 of 12: a hard-coded 10 would call this card full.
+    ['10 of 12', { stamps: 10, ramenAt: 12 }, 'Add stamp', false],
+  ])('%s → "%s"', (_n, fields, label, disabled) => {
+    expect(addStampButton(card(fields))).toStrictEqual({ label, disabled });
+  });
+});
+
+describe('stampErrorMessage (8c, M10.4)', () => {
+  it.each<[string, unknown, string, 'warn' | 'error']>([
+    ['an old scan', new ApiError(422, 'SCAN_EXPIRED'), 'Scan again', 'warn'],
+    [
+      'another tablet was faster',
+      new ApiError(409, 'ALREADY_VISITED_TODAY'),
+      'Already stamped today',
+      'warn',
+    ],
+    ['a full card', new ApiError(409, 'CARD_FULL'), 'Card is full', 'warn'],
+    [
+      'not your branch',
+      new ApiError(403, 'NOT_YOUR_BRANCH'),
+      'Not set up for this branch',
+      'error',
+    ],
+    [
+      'no profile',
+      new ApiError(403, 'NO_STAFF_PROFILE'),
+      'Not set up yet',
+      'error',
+    ],
+    [
+      'a server error',
+      new ApiError(500, 'SERVER_ERROR'),
+      'Something went wrong',
+      'error',
+    ],
+    [
+      'no connection',
+      new TypeError('Failed to fetch'),
+      'No connection',
+      'warn',
+    ],
+    ['anything else', new Error('x'), 'Something went wrong', 'error'],
+  ])('%s → "%s"', (_n, error, title, tone) => {
+    const result = stampErrorMessage(error, 'Branch 2');
+    expect(result.message.title).toBe(title);
+    expect(result.tone).toBe(tone);
+  });
+
+  it('says Try again is safe when it is offered', () => {
+    expect(STAMP_MESSAGES.offline.text).toContain('can’t add a second stamp');
+    expect(STAMP_MESSAGES.failed.text).toContain('can’t add a second stamp');
   });
 });

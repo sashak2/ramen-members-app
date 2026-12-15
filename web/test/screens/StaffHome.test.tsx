@@ -383,7 +383,10 @@ describe('a scan from staff mode (M9.3 wiring)', () => {
           token: 'rq1.the-code',
           branchId: 'br2',
         });
-        return new Response(JSON.stringify(card), { status: 200 });
+        return new Response(
+          JSON.stringify({ ...card, scanId: 'AbCd_EfGh-IjKlMn' }),
+          { status: 200 },
+        );
       });
       show(fetchFn as unknown as ReturnType<typeof staffMe>);
       await screen.findByText('Point the camera at the member’s QR code');

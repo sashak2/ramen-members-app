@@ -33,7 +33,9 @@ const CARD: StaffCard = {
   freeRamenToday: false,
   lastVisitOn: '2026-12-08',
   wasReset: false,
+  visit: null,
 };
+const SCAN_ID = 'AbCd_EfGh-IjKlMn';
 
 let logged: string[];
 let onSessionEnded: ReturnType<typeof vi.fn<() => void>>;
@@ -65,7 +67,9 @@ function scanAnswers(...answers: (() => Response | Promise<Response>)[]) {
 const ok =
   (card: StaffCard = CARD) =>
   () =>
-    new Response(JSON.stringify(card), { status: 200 });
+    new Response(JSON.stringify({ ...card, scanId: SCAN_ID }), {
+      status: 200,
+    });
 const refused = (status: number, code: string) => () =>
   new Response(JSON.stringify({ error: code }), { status });
 
@@ -135,15 +139,18 @@ describe('a good scan → screen 5', () => {
     await cameraOn();
     camera.show(CODE);
 
-    expect(await screen.findByText('Already stamped today')).toBeTruthy();
+    // M10.4 (changed on purpose): the banner AND the disabled button say it.
+    expect(
+      await screen.findByRole('button', { name: 'Already stamped today' }),
+    ).toHaveProperty('disabled', true);
     const ramen = screen.getByRole('region', { name: 'Free ramen unlocked' });
     expect(within(ramen).getByText('Ready from next visit')).toBeTruthy();
     expect(
       screen.getByRole('region', { name: 'Free topping ready' }),
     ).toBeTruthy();
     expect(screen.getByText('Last visit: today')).toBeTruthy();
-    // No Add stamp / Use buttons yet (M10 / M11).
-    expect(screen.queryByRole('button', { name: /Add stamp|Use/ })).toBeNull();
+    // No Use buttons yet (M11).
+    expect(screen.queryByRole('button', { name: /Use/ })).toBeNull();
   });
 
   it('Scan next member: the camera again; the SAME code is ignored, a new one is sent', async () => {
@@ -275,5 +282,46 @@ describe('the tablet’s branch isn’t yours', () => {
       screen.getByText('Change this tablet’s branch to scan.'),
     ).toBeTruthy();
     expect(camera.media.getUserMedia).not.toHaveBeenCalled();
+  });
+});
+
+describe('Add stamp after a scan (M10.4)', () => {
+  it('sends the scan id, the tablet’s branch and a new stamp id (a ULID)', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(init?.body as string));
+      expect(init?.headers).toMatchObject({
+        authorization: 'Bearer staff-token',
+      });
+      if (url.endsWith('staff/scan')) return ok()();
+      expect(url).toBe('https://api.example.com/staff/stamp');
+      return new Response(
+        JSON.stringify({
+          card: {
+            ...CARD,
+            stamps: 5,
+            topping: 'NEXT_VISIT',
+            visitedToday: true,
+          },
+          unlocked: 'TOPPING',
+        }),
+        { status: 200 },
+      );
+    });
+    const { camera, user } = show(
+      fetchFn as unknown as ReturnType<typeof scanAnswers>,
+    );
+    await cameraOn();
+    camera.show(CODE);
+    await user.click(await screen.findByRole('button', { name: 'Add stamp' }));
+
+    expect(await screen.findByText('Stamp added')).toBeTruthy();
+    expect(bodies[1]).toStrictEqual({
+      scanId: SCAN_ID,
+      branchId: 'br2',
+      stampId: expect.stringMatching(/^[0-9A-HJKMNP-TV-Z]{26}$/),
+    });
+    // Never the scanned code or a member id in the stamp request.
+    expect(JSON.stringify(bodies[1])).not.toContain('rq1');
   });
 });
