@@ -12,6 +12,7 @@ import {
   dynamoGetItem,
   dynamoPutIfNew,
   dynamoQuery,
+  dynamoTransactWrite,
   type AppStore,
 } from '../src/lib/store';
 import {
@@ -34,12 +35,7 @@ let store: AppStore;
 
 beforeAll(async () => {
   tables = await createTestTables(client);
-  store = createAppStore(
-    tables.appTable,
-    dynamoGetItem(doc),
-    dynamoQuery(doc),
-    dynamoPutIfNew(doc),
-  );
+  store = storeFor(tables.appTable);
 });
 
 afterAll(async () => {
@@ -47,6 +43,18 @@ afterAll(async () => {
   if (tables) await deleteTestTables(client, tables);
   client.destroy();
 });
+
+/** The real store with the real adapters, on DynamoDB Local. */
+function storeFor(appTable: string): AppStore {
+  return createAppStore({
+    appTable,
+    logTable: () => tables.logTable,
+    getItem: dynamoGetItem(doc),
+    query: dynamoQuery(doc),
+    putIfNew: dynamoPutIfNew(doc),
+    transactWrite: dynamoTransactWrite(doc),
+  });
+}
 
 /** Writes test items straight into the App table. */
 async function put(...items: Record<string, unknown>[]): Promise<void> {
@@ -104,12 +112,7 @@ describe('claimQrToken: the conditional Put on real DynamoDB', () => {
 
   it('throws other errors instead of answering "used before"', async () => {
     // A table that doesn't exist: ResourceNotFoundException, not false.
-    const broken = createAppStore(
-      'RamenApp-missing',
-      dynamoGetItem(doc),
-      dynamoQuery(doc),
-      dynamoPutIfNew(doc),
-    );
+    const broken = storeFor('RamenApp-missing');
     await expect(
       broken.claimQrToken(scan('Ddddddddddddddd5')),
     ).rejects.toMatchObject({ name: 'ResourceNotFoundException' });

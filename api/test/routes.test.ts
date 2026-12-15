@@ -19,6 +19,7 @@ import {
   STAFF_ID,
   staffClaims,
 } from './lib/fake-event';
+import { STAMP_METHODS_NOT_USED } from './lib/not-used';
 
 // A fake store (no AWS needed). Its rules differ from the defaults on
 // purpose: if the route ignored CONFIG and sent 5 and 10, the test would see it.
@@ -28,6 +29,7 @@ const fakeStore: AppStore = {
   getCard: async () => null,
   getStaffProfile: async () => null,
   claimQrToken: async () => true,
+  ...STAMP_METHODS_NOT_USED,
 };
 const memberApi = createApiHandler({
   fn: 'member-api',

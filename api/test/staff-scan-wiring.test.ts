@@ -147,8 +147,15 @@ describe('real POST /staff/scan handler (fake AWS)', () => {
         scannedBy: STAFF_ID,
         branchId: 'br1',
         scannedAt: expect.any(String),
-        expiresAt: Math.ceil(expiresAt.getTime() / 1000) + 60,
+        expiresAt: expect.any(Number),
       },
     });
+    // M10.3 (changed on purpose): the guard lives 15 minutes after the scan
+    // (rounded up) plus a minute, so it outlives the code.
+    const item = fakes.puts[0].Item as { scannedAt: string; expiresAt: number };
+    expect(item.expiresAt).toBe(
+      Math.ceil(Date.parse(item.scannedAt) / 1000) + 900 + 60,
+    );
+    expect(item.expiresAt * 1000).toBeGreaterThan(expiresAt.getTime());
   });
 });

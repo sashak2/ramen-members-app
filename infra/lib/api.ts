@@ -24,6 +24,8 @@ export interface ApiProps {
   webUrl: string;
   /** The RamenApp table (cards, rewards, CONFIG, branches…). */
   appTable: dynamodb.ITable;
+  /** The RamenLog table (append-only audit log, M10.3). */
+  logTable: dynamodb.ITable;
 }
 
 // The Vite dev server on the laptop (M5+). Only the dev API allows it.
@@ -99,14 +101,58 @@ export class Api extends Construct {
     // key dynamodb:LeadingKeys is the partition key of the item being
     // written; "ForAllValues:StringLike" with 'QR#*' refuses any other key,
     // so even a bug can't write a card, a CONFIG or a staff profile.
-    // (UpdateItem, DeleteItem and the stamp transaction come in M10, on
-    // their own, with their own test changes.)
     staffFn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['dynamodb:PutItem'],
         resources: [props.appTable.tableArn],
         conditions: {
           'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['QR#*'] },
+        },
+      }),
+    );
+
+    // The stamp (M10.3) is ONE transaction. DynamoDB checks each item in it
+    // against the normal action (PutItem, UpdateItem, and ConditionCheckItem
+    // for the guard check); there is no "TransactWriteItems" action.
+    // dynamodb:EnclosingOperation = TransactWriteItems allows these writes
+    // ONLY inside a transaction, and the stamp transaction always holds a
+    // log row: a bug can't change a card on its own, without the log.
+    const inTransaction = {
+      'dynamodb:EnclosingOperation': 'TransactWriteItems',
+    };
+    // A member's items (VISIT, CARD, REWARD): only MEMBER#… keys. No
+    // DeleteItem (Undo, M12, adds it with its own test change).
+    staffFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem'],
+        resources: [props.appTable.tableArn],
+        conditions: {
+          StringEquals: inTransaction,
+          'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['MEMBER#*'] },
+        },
+      }),
+    );
+    // The scan session check reads the QR guard inside the transaction.
+    staffFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['dynamodb:ConditionCheckItem'],
+        resources: [props.appTable.tableArn],
+        conditions: {
+          StringEquals: inTransaction,
+          'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['QR#*'] },
+        },
+      }),
+    );
+    // The audit log: PutItem only (never UpdateItem or DeleteItem: rows
+    // can't be changed), only DAY#… rows, only inside a transaction.
+    staffFn.addEnvironment('LOG_TABLE', props.logTable.tableName);
+    staffFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ['dynamodb:PutItem'],
+        resources: [props.logTable.tableArn],
+        conditions: {
+          StringEquals: inTransaction,
+          'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['DAY#*'] },
         },
       }),
     );
@@ -182,6 +228,14 @@ export class Api extends Construct {
     // POST, because it changes something (it uses up the code).
     httpApi.addRoutes({
       path: '/staff/scan',
+      methods: [apigw.HttpMethod.POST],
+      integration: staff,
+      authorizer,
+      authorizationScopes: [STAFF_SCOPE],
+    });
+    // Add stamp (M10.3): one transaction (visit, card, reward, log row).
+    httpApi.addRoutes({
+      path: '/staff/stamp',
       methods: [apigw.HttpMethod.POST],
       integration: staff,
       authorizer,

@@ -7,11 +7,17 @@ import {
   dynamoGetItem,
   dynamoPutIfNew,
   dynamoQuery,
+  dynamoTransactWrite,
   lazyAppStore,
+  logTableName,
   type GetItem,
   type PutIfNew,
   type QueryItems,
+  type TransactOutcome,
+  type TransactWrite,
 } from '../../src/lib/store';
+import { planStamp } from '../../src/lib/stamp-plan';
+import { SEED_CONFIG } from '../../src/lib/seed-data';
 
 // A fake table: items by "PK|SK". It records which keys were read, which
 // queries were made and what was written, answers a query like DynamoDB
@@ -41,9 +47,35 @@ function fakeTable(items: Record<string, Record<string, unknown>>) {
     writes.push({ tableName, item });
     return true;
   };
+  // The stamp transaction (M10.3): recorded, answered with `outcome`.
+  const transactions: { items: unknown[]; token: string }[] = [];
+  let outcome: TransactOutcome = { ok: true };
+  const transactWrite: TransactWrite = async (txItems, token) => {
+    transactions.push({ items: txItems, token });
+    return outcome;
+  };
   const store = (tableName = 't') =>
-    createAppStore(tableName, getItem, query, putIfNew);
-  return { getItem, query, reads, queries, writes, store };
+    createAppStore({
+      appTable: tableName,
+      logTable: () => 'LogTable-test',
+      getItem,
+      query,
+      putIfNew,
+      transactWrite,
+    });
+  const answer = (next: TransactOutcome) => {
+    outcome = next;
+  };
+  return {
+    getItem,
+    query,
+    reads,
+    queries,
+    writes,
+    transactions,
+    answer,
+    store,
+  };
 }
 
 const MEMBER = '01JF0000000000000000000001';
@@ -227,7 +259,8 @@ describe('createAppStore: QR guard (M9.2)', () => {
           scannedBy: STAFF,
           branchId: 'br1',
           scannedAt: '2026-12-14T19:31:50.000Z',
-          expiresAt: 1797276750 + 60,
+          // Scan + 15 min + 1 min (M10.3), worked out by code.
+          expiresAt: Date.parse('2026-12-14T19:31:50Z') / 1000 + 900 + 60,
         },
       },
     ]);
@@ -250,6 +283,229 @@ describe('createAppStore: QR guard (M9.2)', () => {
       store().claimQrToken({ ...scan, tokenId: 'AbCd#EfGh-IjKlMn' }),
     ).rejects.toThrow('Invalid QR token id');
     expect(writes).toHaveLength(0);
+  });
+});
+
+describe('createAppStore: the stamp reads (M10.3)', () => {
+  const STAFF = '01JF0000000000000000000002';
+
+  it('reads a QR guard by scan id; none = null', async () => {
+    const { store, reads } = fakeTable({
+      'QR#AbCd_EfGh-IjKlMn|QR': {
+        memberId: MEMBER,
+        scannedBy: STAFF,
+        branchId: 'br1',
+        scannedAt: '2026-12-14T19:31:50.000Z',
+      },
+    });
+    expect(await store('App').getQrGuard('AbCd_EfGh-IjKlMn')).toStrictEqual({
+      memberId: MEMBER,
+      scannedBy: STAFF,
+      branchId: 'br1',
+      scannedAt: new Date('2026-12-14T19:31:50.000Z'),
+    });
+    expect(reads[0]).toStrictEqual({
+      tableName: 'App',
+      key: { PK: 'QR#AbCd_EfGh-IjKlMn', SK: 'QR' },
+    });
+    expect(await store().getQrGuard('Zzzzzzzzzzzzzzzz')).toBeNull();
+  });
+
+  it('never reads a guard with a bad scan id', async () => {
+    const { store, reads } = fakeTable({});
+    await expect(store().getQrGuard('QR#bad')).rejects.toThrow('Invalid');
+    expect(reads).toHaveLength(0);
+  });
+
+  it('reads the card with its version (ONE query, like getCard)', async () => {
+    const { store, queries } = fakeTable({
+      [`MEMBER#${MEMBER}|CARD`]: {
+        cardNo: 1,
+        stamps: 2,
+        startedOn: '2026-12-01',
+        version: 2,
+      },
+    });
+    expect(await store('App').getStoredCard(MEMBER)).toStrictEqual({
+      card: { cardNo: 1, stamps: 2, startedOn: '2026-12-01' },
+      version: 2,
+    });
+    expect(queries).toStrictEqual([
+      { tableName: 'App', pk: `MEMBER#${MEMBER}`, skPrefix: 'CARD' },
+    ]);
+  });
+
+  it("reads that day's visit: its event id and stamp number", async () => {
+    const { store } = fakeTable({
+      [`MEMBER#${MEMBER}|VISIT#2026-12-14`]: { eventId: 'E1', stampNo: 5 },
+      [`MEMBER#${MEMBER}|VISIT#2026-12-13`]: { eventId: 'E0' }, // free ramen: no stampNo
+    });
+    expect(await store().getVisit(MEMBER, '2026-12-14')).toStrictEqual({
+      eventId: 'E1',
+      stampNo: 5,
+    });
+    expect(await store().getVisit(MEMBER, '2026-12-13')).toStrictEqual({
+      eventId: 'E0',
+      stampNo: null,
+    });
+    expect(await store().getVisit(MEMBER, '2026-12-12')).toBeNull();
+  });
+
+  it('refuses a visit without an event id', async () => {
+    const { store } = fakeTable({
+      [`MEMBER#${MEMBER}|VISIT#2026-12-14`]: { stampNo: 5 },
+    });
+    await expect(store().getVisit(MEMBER, '2026-12-14')).rejects.toThrow(
+      'eventId',
+    );
+  });
+});
+
+describe('createAppStore: writeStamp (M10.3)', () => {
+  const STAFF = '01JF0000000000000000000002';
+  const input = {
+    memberId: MEMBER,
+    staffId: STAFF,
+    branch: { branchId: 'br1', timeZone: 'America/Vancouver' },
+    scanId: 'AbCd_EfGh-IjKlMn',
+    stampId: '01JFSTAMP00000000000000001',
+    resetEventId: '01JFRESET00000000000000001',
+    requestId: 'r',
+    at: new Date('2026-12-14T19:30:00.000Z'),
+    config: SEED_CONFIG,
+    stored: null,
+  };
+  const plan = planStamp(input);
+  if (!plan.ok) throw new Error('test plan refused');
+
+  it('sends the transaction to both tables with the token', async () => {
+    const { store, transactions } = fakeTable({});
+    expect(await store('App').writeStamp(plan, input, 'TOKEN-1')).toStrictEqual(
+      { ok: true },
+    );
+    expect(transactions).toHaveLength(1);
+    expect(transactions[0].token).toBe('TOKEN-1');
+    const tables = JSON.stringify(transactions[0].items);
+    expect(tables).toContain('"TableName":"App"');
+    expect(tables).toContain('"TableName":"LogTable-test"');
+  });
+
+  // Reasons come one per item: guard, VISIT, CARD, then the log row.
+  it.each<[string, string[], Record<string, boolean>]>([
+    [
+      'the guard',
+      ['ConditionalCheckFailed', 'None', 'None', 'None'],
+      { guard: true },
+    ],
+    [
+      'the VISIT',
+      ['None', 'ConditionalCheckFailed', 'None', 'None'],
+      { visit: true },
+    ],
+    [
+      'the CARD',
+      ['None', 'None', 'ConditionalCheckFailed', 'None'],
+      { card: true },
+    ],
+    [
+      'a busy item',
+      ['None', 'None', 'TransactionConflict', 'None'],
+      { busy: true },
+    ],
+  ])('names %s when it failed', async (_name, reasons, which) => {
+    const { store, answer } = fakeTable({});
+    answer({ ok: false, reasons });
+    expect(await store().writeStamp(plan, input, 'T')).toStrictEqual({
+      ok: false,
+      guard: false,
+      visit: false,
+      card: false,
+      busy: false,
+      tokenReused: false,
+      ...which,
+    });
+  });
+
+  it('passes on a reused token', async () => {
+    const { store, answer } = fakeTable({});
+    answer({ ok: false, tokenReused: true });
+    expect(await store().writeStamp(plan, input, 'T')).toMatchObject({
+      ok: false,
+      tokenReused: true,
+      visit: false,
+    });
+  });
+});
+
+describe('logTableName', () => {
+  it('reads LOG_TABLE, and says clearly when it is missing', () => {
+    expect(logTableName({ LOG_TABLE: 'Log-1' })).toBe('Log-1');
+    expect(() => logTableName({})).toThrow('LOG_TABLE is not set');
+  });
+});
+
+describe('dynamoTransactWrite (the AWS adapter)', () => {
+  const items = [
+    {
+      ConditionCheck: {
+        TableName: 'T',
+        Key: { PK: 'QR#x', SK: 'QR' },
+        ConditionExpression: 'x',
+      },
+    },
+  ];
+
+  it('sends ONE TransactWriteCommand with the ClientRequestToken', async () => {
+    const send = vi.fn().mockResolvedValue({});
+    const client = { send } as unknown as DynamoDBDocumentClient;
+    expect(await dynamoTransactWrite(client)(items, 'TOKEN')).toStrictEqual({
+      ok: true,
+    });
+    expect(send.mock.calls[0][0].input).toStrictEqual({
+      TransactItems: items,
+      ClientRequestToken: 'TOKEN',
+    });
+  });
+
+  it('turns a cancelled transaction into reasons, one per item', async () => {
+    const error = Object.assign(new Error('cancelled'), {
+      name: 'TransactionCanceledException',
+      CancellationReasons: [
+        { Code: 'None' },
+        { Code: 'ConditionalCheckFailed' },
+        {},
+      ],
+    });
+    const client = {
+      send: vi.fn().mockRejectedValue(error),
+    } as unknown as DynamoDBDocumentClient;
+    expect(await dynamoTransactWrite(client)(items, 'T')).toStrictEqual({
+      ok: false,
+      reasons: ['None', 'ConditionalCheckFailed', 'Unknown'],
+    });
+  });
+
+  it('answers tokenReused for IdempotentParameterMismatchException', async () => {
+    const error = Object.assign(new Error('mismatch'), {
+      name: 'IdempotentParameterMismatchException',
+    });
+    const client = {
+      send: vi.fn().mockRejectedValue(error),
+    } as unknown as DynamoDBDocumentClient;
+    expect(await dynamoTransactWrite(client)(items, 'T')).toStrictEqual({
+      ok: false,
+      tokenReused: true,
+    });
+  });
+
+  it('throws every other error (e.g. no permission)', async () => {
+    const error = Object.assign(new Error('denied'), {
+      name: 'AccessDeniedException',
+    });
+    const client = {
+      send: vi.fn().mockRejectedValue(error),
+    } as unknown as DynamoDBDocumentClient;
+    await expect(dynamoTransactWrite(client)(items, 'T')).rejects.toBe(error);
   });
 });
 

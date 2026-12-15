@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { parseWebAppConfig } from '../../web/src/config';
 import { REGION } from '../lib/config';
+import { PROTECTED_ROUTES } from './protected-routes';
 
 const [outputsFile, stackName, stage] = process.argv.slice(2);
 if (!outputsFile || !stackName || !stage) {
@@ -84,17 +85,13 @@ async function main(): Promise<void> {
 
   // 2. The member and staff routes must refuse a call with no token (M4.2;
   //    me/card since M6.1, me/ping removed in M6.3, me/qr since M7.2,
-  //    staff/me in place of staff/ping since M8.2, POST staff/scan since M9.2).
+  //    staff/me in place of staff/ping since M8.2, POST staff/scan since M9.2,
+  //    POST staff/stamp since M10.3).
   //    API Gateway answers 401 itself, so this proves the authorizer is on
   //    (and that the route exists: a missing one is 404). The POST sends no
   //    body: it must be refused before anything reads one.
-  const protectedRoutes = [
-    ['GET', 'me/card'],
-    ['GET', 'me/qr'],
-    ['GET', 'staff/me'],
-    ['POST', 'staff/scan'],
-  ];
-  for (const [method, route] of protectedRoutes) {
+  //    The list is in protected-routes.ts (M10.3); api.test.ts checks it.
+  for (const [method, route] of PROTECTED_ROUTES) {
     await retry(`${method} /${route} without a token is refused`, async () => {
       const response = await fetch(`${apiUrl}${route}`, {
         method,

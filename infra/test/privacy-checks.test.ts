@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { Aws, checkStack } from '../scripts/privacy-checks';
+import {
+  Aws,
+  checkStack,
+  MAX_QR_GUARD_SECONDS,
+} from '../scripts/privacy-checks';
 
 const NOW = Date.UTC(2026, 11, 8);
 const SECRET_EMAIL = 'member1@example.com';
@@ -261,8 +265,9 @@ describe('privacy checks find problems', () => {
         scannedBy: { S: '01JF0000000000000000000002' },
         branchId: { S: 'br1' },
         scannedAt: { S: '2026-12-14T19:31:50.000Z' },
-        // A 60 s code + the 60 s margin, like the real guards.
-        expiresAt: { N: String(scanned + 120) },
+        // The 15-minute scan session + the 60 s margin, like the real
+        // guards since M10.3.
+        expiresAt: { N: String(scanned + 960) },
         ...extra,
       },
     ],
@@ -300,11 +305,21 @@ describe('privacy checks find problems', () => {
     expect(line).not.toMatch(/@|rq1/);
   });
 
-  it('a QR guard expiring exactly 7 minutes after its scan is still fine', async () => {
+  it('a QR guard expiring exactly 17 minutes after its scan is still fine (M10.3)', async () => {
+    expect(MAX_QR_GUARD_SECONDS).toBe(17 * 60);
     const { aws } = fakeAws('dev', {
-      'dynamodb scan QR#': guard({ expiresAt: { N: String(scanned + 420) } }),
+      'dynamodb scan QR#': guard({ expiresAt: { N: String(scanned + 1020) } }),
     });
     expect(failed(await checkStack('dev', aws, NOW))).toEqual([]);
+  });
+
+  it('a QR guard expiring 17 minutes + 1 s after its scan fails (M10.3)', async () => {
+    const { aws } = fakeAws('dev', {
+      'dynamodb scan QR#': guard({ expiresAt: { N: String(scanned + 1021) } }),
+    });
+    expect(failed(await checkStack('dev', aws, NOW))).toEqual([
+      'QR guards hold only ids, a branch and times',
+    ]);
   });
 
   it('no QR guards yet is fine ("0 guards")', async () => {

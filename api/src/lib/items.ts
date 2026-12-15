@@ -14,6 +14,7 @@ import {
   qrGuardKey,
   staffKey,
 } from './keys';
+import { SCAN_SESSION_SECONDS } from './stamp';
 
 /**
  * The CONFIG / RULES item. `extends Rules` = everything in Rules, plus these
@@ -366,11 +367,12 @@ export function staffProfileItem(
 }
 
 /**
- * How long a QR guard stays after its QR code stops working (M9). The guard
- * only matters while the code still works (after that, verifyQrToken
- * refuses it anyway), so a minute of margin is plenty: with qrSeconds 60 a
- * guard expires about 2 minutes after the code was made (privacy plan).
- * DynamoDB's TTL deletes it some time after that, usually within a few days.
+ * A minute of margin on top of the guard's lifetime. Since M10.3 a guard
+ * lives as long as the "scan session" (SCAN_SESSION_SECONDS, 15 minutes:
+ * Add stamp needs it), and in any case at least until its QR code stops
+ * working (single use, M9). With the margin: about 16 minutes after the
+ * scan (privacy plan). DynamoDB's TTL deletes it some time after that,
+ * usually within a few days.
  */
 export const QR_GUARD_MARGIN_SECONDS = 60;
 
@@ -402,10 +404,13 @@ export function qrGuardItem(scan: QrScan): RawItem {
     scannedBy: checkUserId(scan.staffId),
     branchId: checkBranchId(scan.branchId),
     scannedAt: scan.scannedAt.toISOString(),
-    // TTL reads whole Unix seconds. Math.ceil: never a moment before the
-    // code's own expiry, even if it had milliseconds.
+    // TTL reads whole Unix seconds. Math.ceil: never a moment early. The
+    // later of: the scan session's end (M10.3), the code's own end (M9).
     expiresAt:
-      Math.ceil(scan.tokenExpiresAt.getTime() / 1000) + QR_GUARD_MARGIN_SECONDS,
+      Math.max(
+        Math.ceil(scan.scannedAt.getTime() / 1000) + SCAN_SESSION_SECONDS,
+        Math.ceil(scan.tokenExpiresAt.getTime() / 1000),
+      ) + QR_GUARD_MARGIN_SECONDS,
   };
 }
 
