@@ -335,18 +335,32 @@ describe('createAppStore: the stamp reads (M10.3)', () => {
     ]);
   });
 
-  it("reads that day's visit: its event id and stamp number", async () => {
+  it("reads that day's visit: event id, stamp number, time, staff id", async () => {
     const { store } = fakeTable({
-      [`MEMBER#${MEMBER}|VISIT#2026-12-14`]: { eventId: 'E1', stampNo: 5 },
-      [`MEMBER#${MEMBER}|VISIT#2026-12-13`]: { eventId: 'E0' }, // free ramen: no stampNo
+      [`MEMBER#${MEMBER}|VISIT#2026-12-14`]: {
+        eventId: 'E1',
+        stampNo: 5,
+        at: '2026-12-14T19:41:00.000Z',
+        staffId: STAFF,
+      },
+      // A free ramen (no stampNo) with a broken time and a broken staff id.
+      [`MEMBER#${MEMBER}|VISIT#2026-12-13`]: {
+        eventId: 'E0',
+        at: 'yesterday',
+        staffId: 'Ken',
+      },
     });
     expect(await store().getVisit(MEMBER, '2026-12-14')).toStrictEqual({
       eventId: 'E1',
       stampNo: 5,
+      at: new Date('2026-12-14T19:41:00.000Z'),
+      staffId: STAFF,
     });
     expect(await store().getVisit(MEMBER, '2026-12-13')).toStrictEqual({
       eventId: 'E0',
       stampNo: null,
+      at: null,
+      staffId: null,
     });
     expect(await store().getVisit(MEMBER, '2026-12-12')).toBeNull();
   });

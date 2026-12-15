@@ -4,7 +4,7 @@
 // QR#… keys) and the stamp transaction (see infra/lib/api.ts for IAM).
 import { ulid } from 'ulid';
 import type { RewardKind } from './domain/card';
-import { localDate } from './domain/local-date';
+import { localDate, localTime } from './domain/local-date';
 import { staffCardView, type StaffCardView } from './domain/staff-card-view';
 import { createApiHandler, type Route } from './lib/handler';
 import { apiError, json } from './lib/http';
@@ -36,10 +36,22 @@ export interface StaffBranch {
   timeZone: string;
 }
 
+/** Today's visit, for 5b: "This card got a stamp at 12:41 (by Ken)" (M10.4). */
+export interface VisitToday {
+  /** The branch's clock time, 'HH:MM'. */
+  time: string;
+  /** The first name of who gave it; null if unknown (e.g. profile removed). */
+  staffName: string | null;
+  /** The person scanning now gave it: "(by you)". */
+  byYou: boolean;
+}
+
 /** What POST /staff/scan answers (M9): screen 5, plus the scan id (M10.3). */
 export type ScanAnswer = StaffCardView & {
   /** The QR code's token id: the tablet sends it back with Add stamp. */
   scanId: string;
+  /** Set when the member already visited today (M10.4), else null. */
+  visit: VisitToday | null;
 };
 
 /** What POST /staff/stamp answers when the stamp is saved (screen 5, "Stamp added"). */
@@ -178,7 +190,27 @@ export function staffRoutes(
         stamps: view.stamps,
         visitedToday: view.visitedToday,
       });
-      const answer: ScanAnswer = { ...view, scanId: qr.tokenId };
+      // 5b: when and by whom today's visit was (only when there was one).
+      let visit: VisitToday | null = null;
+      if (view.visitedToday) {
+        const saved = await store.getVisit(qr.memberId, today);
+        if (saved?.at) {
+          const byYou = saved.staffId === caller.userId;
+          // Another staff member's first name (what the admin log shows too).
+          const other =
+            !byYou && saved.staffId
+              ? await store.getStaffProfile(saved.staffId)
+              : null;
+          visit = {
+            time: localTime(saved.at, branchCheck.branch.timeZone),
+            staffName: byYou
+              ? profile.displayName
+              : (other?.displayName ?? null),
+            byYou,
+          };
+        }
+      }
+      const answer: ScanAnswer = { ...view, scanId: qr.tokenId, visit };
       return json(200, answer);
     },
 

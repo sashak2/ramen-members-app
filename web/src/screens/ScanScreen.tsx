@@ -1,10 +1,15 @@
-// Screen 4 "Scan member QR" (M8.3, camera since M9.3). The chip at the top
+// Screen 4 "Scan member QR" (M8.3, camera since M9.3, Add stamp since M10.4). The chip at the top
 // shows who is signed in and the tablet's branch ("Aki · Branch 1"); tapping
 // it changes the branch (8b). The camera reads a QR code, the text is sent
 // to POST /staff/scan, and the answer is screen 5 (the member's card) or a
 // message (8c).
 import { lazy, Suspense, useCallback, useRef, useState } from 'react';
-import { isSessionEnded, scanMemberQr, type StaffCard } from '../api';
+import {
+  addStamp,
+  isSessionEnded,
+  scanMemberQr,
+  type ScannedCard,
+} from '../api';
 import type { Message } from '../auth/messages';
 import type { WebAppConfig } from '../config';
 import {
@@ -51,7 +56,7 @@ const CameraView = lazy(() =>
 type ScanState =
   | { step: 'camera' }
   | { step: 'checking' }
-  | { step: 'found'; card: StaffCard }
+  | { step: 'found'; card: ScannedCard }
   // retryText: the code to send again with Try again (only when sending it
   // again can help: no connection, or our server failed before checking).
   | { step: 'refused'; result: ToneMessage; retryText: string | null };
@@ -134,7 +139,22 @@ export function ScanScreen({
     return (
       <div className="staff-page">
         <main className="screen staff scan">
-          <MemberFound card={state.card} onScanNext={scanAgain} />
+          <MemberFound
+            card={state.card}
+            branchName={branchName}
+            // Add stamp sends the scan's id, the tablet's branch and the
+            // tap's stamp id; a fresh access token each time.
+            addStamp={async (stampId) =>
+              addStamp(
+                config,
+                await token(),
+                { scanId: state.card.scanId, branchId, stampId },
+                fetchFn,
+              )
+            }
+            onSessionEnded={onSessionEnded}
+            onScanNext={scanAgain}
+          />
         </main>
       </div>
     );

@@ -240,7 +240,12 @@ describe('POST /staff/stamp: refusals before any write', () => {
     };
     const { api, tokens } = stampApi({
       stored,
-      visit: { eventId: '01JFOTHER00000000000000001', stampNo: 3 },
+      visit: {
+        eventId: '01JFOTHER00000000000000001',
+        stampNo: 3,
+        at: null,
+        staffId: null,
+      },
     });
     const result = await call(api);
     expect(result.statusCode).toBe(409);
@@ -277,7 +282,7 @@ describe('POST /staff/stamp: the same stamp sent again (Try again)', () => {
     };
     const { api, tokens, lines } = stampApi({
       stored,
-      visit: { eventId: STAMP_ID, stampNo: 5 },
+      visit: { eventId: STAMP_ID, stampNo: 5, at: null, staffId: null },
     });
     const result = await call(api);
     expect(result.statusCode).toBe(200);
@@ -310,7 +315,7 @@ describe('POST /staff/stamp: the same stamp sent again (Try again)', () => {
       const { api } = stampApi({
         config,
         stored,
-        visit: { eventId: STAMP_ID, stampNo },
+        visit: { eventId: STAMP_ID, stampNo, at: null, staffId: null },
       });
       expect(bodyOf(await call(api))).toMatchObject({ unlocked });
     }
@@ -319,7 +324,7 @@ describe('POST /staff/stamp: the same stamp sent again (Try again)', () => {
   it('a reused token whose stamp IS saved → "Stamp added"', async () => {
     const { api, tokens } = stampApi({
       writes: [{ ...FAILED, tokenReused: true }],
-      visit: { eventId: STAMP_ID, stampNo: 1 },
+      visit: { eventId: STAMP_ID, stampNo: 1, at: null, staffId: null },
     });
     const result = await call(api);
     expect(result.statusCode).toBe(200);
@@ -339,7 +344,12 @@ describe('POST /staff/stamp: a cancelled transaction', () => {
   it('the VISIT exists and is not ours → 409 ALREADY_VISITED_TODAY', async () => {
     const { api } = stampApi({
       writes: [{ ...FAILED, visit: true, card: true }],
-      visit: { eventId: '01JFOTHER00000000000000001', stampNo: 1 },
+      visit: {
+        eventId: '01JFOTHER00000000000000001',
+        stampNo: 1,
+        at: null,
+        staffId: null,
+      },
     });
     const result = await call(api);
     expect(result.statusCode).toBe(409);

@@ -34,6 +34,23 @@ export function localDate(at: Date, timeZone: string): LocalDate {
   return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
+/**
+ * The local clock time 'HH:MM' (24 hours) at a moment, in a time zone (M10.4:
+ * "This card got a stamp at 12:41"). Same idea as localDate: the branch's
+ * wall clock, never a fixed offset.
+ */
+export function localTime(at: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    // h23: 00–23. (hour12: false can print midnight as "24" in some engines.)
+    hourCycle: 'h23',
+  }).formatToParts(at);
+  const part = (type: string) => parts.find((p) => p.type === type)?.value;
+  return `${part('hour')}:${part('minute')}`;
+}
+
 /** True if the text is a real date in the 'YYYY-MM-DD' format. */
 export function isLocalDate(text: string): boolean {
   if (!DATE_PATTERN.test(text)) return false;

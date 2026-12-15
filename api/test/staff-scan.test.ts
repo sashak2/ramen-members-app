@@ -7,7 +7,7 @@ import type { Branch, QrScan, StaffProfile } from '../src/lib/items';
 import { createApiHandler } from '../src/lib/handler';
 import { createQrToken, qrKeyFromSecret } from '../src/lib/qr-token';
 import { SEED_CONFIG } from '../src/lib/seed-data';
-import type { AppStore } from '../src/lib/store';
+import type { AppStore, Visit } from '../src/lib/store';
 import { staffRoutes } from '../src/staff';
 import {
   bodyOf,
@@ -63,7 +63,11 @@ function body(token: string, branchId = 'br1'): string {
 
 interface Setup {
   profile?: StaffProfile | null;
+  /** Other staff members' profiles, by user id (M10.4: "by Ken"). */
+  others?: Record<string, StaffProfile>;
   card?: Card | null;
+  /** Today's VISIT item (M10.4), if any. */
+  visit?: Visit | null;
   clock?: Date;
   key?: () => Promise<typeof KEY>;
 }
@@ -78,6 +82,7 @@ function scanApi(setup: Setup = {}) {
   const claims: QrScan[] = [];
   const askedCards: string[] = [];
   const askedBranches: string[] = [];
+  const askedVisits: string[] = [];
   let keyReads = 0;
   const lines: string[] = [];
   const store: AppStore = {
@@ -90,10 +95,15 @@ function scanApi(setup: Setup = {}) {
       askedCards.push(userId);
       return setup.card ?? null;
     },
-    getStaffProfile: async () =>
-      setup.profile === undefined
+    getStaffProfile: async (userId) => {
+      // With `others` set (5b tests), other ids are looked up there.
+      if (setup.others && userId !== STAFF_ID) {
+        return setup.others[userId] ?? null;
+      }
+      return setup.profile === undefined
         ? { displayName: 'Aki', branchIds: ['br1', 'br2', 'br9', 'br7'] }
-        : setup.profile,
+        : setup.profile;
+    },
     claimQrToken: async (scan) => {
       claims.push(scan);
       if (guards.has(scan.tokenId)) return false;
@@ -101,6 +111,10 @@ function scanApi(setup: Setup = {}) {
       return true;
     },
     ...STAMP_METHODS_NOT_USED,
+    getVisit: async (userId, day) => {
+      askedVisits.push(`${userId} ${day}`);
+      return setup.visit ?? null;
+    },
   };
   const api = createApiHandler({
     fn: 'staff-api',
@@ -120,10 +134,94 @@ function scanApi(setup: Setup = {}) {
     claims,
     askedCards,
     askedBranches,
+    askedVisits,
     lines,
     keyReads: () => keyReads,
   };
 }
+
+describe('POST /staff/scan: today’s visit for 5b (M10.4)', () => {
+  const OTHER_STAFF = '01JF0000000000000000000003';
+  // Visited today at br1 (Vancouver): NOW is 23:30 on Dec 11 there.
+  const card: Card = {
+    cardNo: 1,
+    stamps: 3,
+    startedOn: '2026-11-01',
+    lastVisitOn: '2026-12-11',
+  };
+  // 03:41 UTC on Dec 12 = 20:41 on Dec 11 in Vancouver (UTC-7 all year).
+  const STAMPED_AT = new Date('2026-12-12T03:41:00Z');
+  const scan = (setup: Setup) =>
+    scanApi({ card, ...setup }).api(
+      fakeEvent(ROUTE, staffClaims(), body(memberCode().token)),
+    );
+
+  it('by you: the branch’s clock time and your own first name', async () => {
+    const visit = {
+      eventId: 'E',
+      stampNo: 3,
+      at: STAMPED_AT,
+      staffId: STAFF_ID,
+    };
+    expect(bodyOf(await scan({ visit }))).toMatchObject({
+      visitedToday: true,
+      visit: { time: '20:41', staffName: 'Aki', byYou: true },
+    });
+  });
+
+  it('by another staff member: their first name (as the admin log shows)', async () => {
+    const visit = {
+      eventId: 'E',
+      stampNo: 3,
+      at: STAMPED_AT,
+      staffId: OTHER_STAFF,
+    };
+    const others = {
+      [OTHER_STAFF]: { displayName: 'Ken', branchIds: ['br2'] },
+    };
+    expect(bodyOf(await scan({ visit, others }))).toMatchObject({
+      visit: { time: '20:41', staffName: 'Ken', byYou: false },
+    });
+  });
+
+  it('by someone whose profile is gone: no name', async () => {
+    const visit = {
+      eventId: 'E',
+      stampNo: 3,
+      at: STAMPED_AT,
+      staffId: OTHER_STAFF,
+    };
+    // `others` is set, but holds no profile for OTHER_STAFF.
+    expect(bodyOf(await scan({ visit, others: {} }))).toMatchObject({
+      visit: { time: '20:41', staffName: null, byYou: false },
+    });
+  });
+
+  it('a visit without a time: no visit details (the banner still shows)', async () => {
+    const visit = { eventId: 'E', stampNo: 3, at: null, staffId: STAFF_ID };
+    expect(bodyOf(await scan({ visit }))).toMatchObject({
+      visitedToday: true,
+      visit: null,
+    });
+  });
+
+  it('no visit today: the VISIT isn’t even read', async () => {
+    const { api, askedVisits } = scanApi({
+      card: { ...card, lastVisitOn: '2026-12-08' },
+    });
+    const result = await api(
+      fakeEvent(ROUTE, staffClaims(), body(memberCode().token)),
+    );
+    expect(bodyOf(result)).toMatchObject({ visitedToday: false, visit: null });
+    expect(askedVisits).toStrictEqual([]);
+  });
+
+  it('reads the visit of the scanned member, on the branch’s day', async () => {
+    const { api, askedVisits } = scanApi({ card });
+    await api(fakeEvent(ROUTE, staffClaims(), body(memberCode().token)));
+    expect(askedVisits).toStrictEqual([`${MEMBER_ID} 2026-12-11`]);
+  });
+});
 
 describe('POST /staff/scan: a good scan', () => {
   it("answers the member's card for screen 5 (no email, no member id)", async () => {
@@ -157,6 +255,7 @@ describe('POST /staff/scan: a good scan', () => {
       // M10.3 (changed on purpose): the code's token id, which the tablet
       // sends back with Add stamp. A random id, not the member id.
       scanId: token.split('.')[3],
+      visit: null, // M10.4: no visit today
     });
     // The card of the member in the QR code, not the staff member's own.
     expect(askedCards).toStrictEqual([MEMBER_ID]);

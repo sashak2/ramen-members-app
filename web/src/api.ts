@@ -342,7 +342,29 @@ export interface StaffCard {
   freeRamenToday: boolean;
   lastVisitOn: string | null;
   wasReset: boolean;
+  /**
+   * Today's visit, for 5b "This card got a stamp at 12:41 (by Ken)"
+   * (M10.4). null = no visit today, or the scan answer had no details. The
+   * stamp answer has none: the screen knows that stamp was just added.
+   */
+  visit: StaffVisit | null;
 }
+
+/** When and by whom today's visit was (M10.4). */
+export interface StaffVisit {
+  /** The branch's clock time, 'HH:MM'. */
+  time: string;
+  /** First name of who gave it; null if unknown. */
+  staffName: string | null;
+  /** The person signed in on this tablet gave it. */
+  byYou: boolean;
+}
+
+/** POST /staff/scan's answer: the card plus the scan id for Add stamp (M10.4). */
+export type ScannedCard = StaffCard & {
+  /** The scanned code's random token id (16 characters, not the member id). */
+  scanId: string;
+};
 
 /** What the tablet sends: the text read from the QR code + its branch. */
 export interface ScanRequest {
@@ -361,7 +383,7 @@ export async function scanMemberQr(
   accessToken: string,
   request: ScanRequest,
   fetchFn: typeof fetch = fetch,
-): Promise<StaffCard> {
+): Promise<ScannedCard> {
   const response = await fetchFn(`${config.apiUrl}staff/scan`, {
     method: 'POST',
     headers: {
@@ -375,11 +397,83 @@ export async function scanMemberQr(
   if (!response.ok) {
     throw await apiErrorFrom(response);
   }
-  return parseStaffCard(await response.json());
+  const body: unknown = await response.json();
+  const card = parseStaffCard(body);
+  const scanId = (body as { scanId?: unknown }).scanId;
+  if (typeof scanId !== 'string' || !SCAN_ID.test(scanId)) {
+    throw new Error('POST /staff/scan answered bad fields: scanId');
+  }
+  return { ...card, scanId };
 }
 
-/** Checks POST /staff/scan's answer; the error names fields only. */
-export function parseStaffCard(body: unknown): StaffCard {
+// A QR token id: 16 base64url characters (api/src/lib/keys.ts).
+const SCAN_ID = /^[A-Za-z0-9_-]{16}$/;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** What Add stamp sends (M10.4). No member id: the server finds it by the scan. */
+export interface StampRequest {
+  scanId: string;
+  branchId: string;
+  /** Made ONCE per tap (newStampId) and sent again on Try again. */
+  stampId: string;
+}
+
+/** POST /staff/stamp's answer: the card after the stamp + any reward it unlocked. */
+export interface StampAnswer {
+  card: StaffCard;
+  unlocked: 'TOPPING' | 'RAMEN' | null;
+}
+
+/**
+ * POST /staff/stamp (M10.3/M10.4): adds today's stamp in one transaction.
+ * Refusals come back as ApiError: SCAN_EXPIRED (422), ALREADY_VISITED_TODAY,
+ * CARD_FULL (409), NOT_YOUR_BRANCH, NO_STAFF_PROFILE (403). Sending the same
+ * stampId again is safe: the server answers "added" without a 2nd stamp.
+ */
+export async function addStamp(
+  config: WebAppConfig,
+  accessToken: string,
+  request: StampRequest,
+  fetchFn: typeof fetch = fetch,
+): Promise<StampAnswer> {
+  const response = await fetchFn(`${config.apiUrl}staff/stamp`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      'content-type': 'application/json',
+    },
+    // Only the three fields the server reads.
+    body: JSON.stringify({
+      scanId: request.scanId,
+      branchId: request.branchId,
+      stampId: request.stampId,
+    }),
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    throw await apiErrorFrom(response);
+  }
+  return parseStampAnswer(await response.json());
+}
+
+/** Checks POST /staff/stamp's answer; the error names fields only. */
+export function parseStampAnswer(body: unknown): StampAnswer {
+  const b = (typeof body === 'object' && body !== null ? body : {}) as Record<
+    string,
+    unknown
+  >;
+  const { unlocked } = b;
+  if (unlocked !== null && unlocked !== 'TOPPING' && unlocked !== 'RAMEN') {
+    throw new Error('POST /staff/stamp answered bad fields: unlocked');
+  }
+  return { card: parseStaffCard(b.card, 'POST /staff/stamp'), unlocked };
+}
+
+/** Checks a staff card (from the scan or the stamp); the error names fields only. */
+export function parseStaffCard(
+  body: unknown,
+  route = 'POST /staff/scan',
+): StaffCard {
   const b = (typeof body === 'object' && body !== null ? body : {}) as Record<
     string,
     unknown
@@ -424,13 +518,30 @@ export function parseStaffCard(body: unknown): StaffCard {
     freeRamenToday: yesNo('freeRamenToday'),
     lastVisitOn: b.lastVisitOn === null ? null : date('lastVisitOn'),
     wasReset: yesNo('wasReset'),
+    visit: parseVisit(b.visit, problems),
   };
   if (card.stamps > card.ramenAt) problems.push('stamps');
   if (problems.length > 0) {
     // Field NAMES only: the values are the member's data.
-    throw new Error(
-      `POST /staff/scan answered bad fields: ${problems.join(', ')}`,
-    );
+    throw new Error(`${route} answered bad fields: ${problems.join(', ')}`);
   }
   return card;
+}
+
+/** The scan's `visit` (M10.4): missing or null = none. */
+function parseVisit(value: unknown, problems: string[]): StaffVisit | null {
+  if (value === undefined || value === null) return null;
+  const v = (typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  const { time, staffName, byYou } = v;
+  if (
+    typeof time === 'string' &&
+    TIME.test(time) &&
+    (staffName === null ||
+      (typeof staffName === 'string' && staffName !== '')) &&
+    typeof byYou === 'boolean'
+  ) {
+    return { time, staffName, byYou };
+  }
+  problems.push('visit');
+  return null;
 }

@@ -1107,6 +1107,48 @@ ul.sheet-list {
   font-weight: 600;
 }
 
+/* 5: Add stamp (M10.4), design 5: a big red button, 64 px tall. */
+.member-found button.add-stamp {
+  height: 4rem;
+  margin-top: 0;
+  border-radius: 0.875rem;
+  font-size: 1.125rem;
+}
+
+/* 5: "Stamp added": a grey bar with a green tick, where the button was. */
+.stamp-added {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  height: 4rem;
+  border-radius: 0.875rem;
+  background: var(--staff-card);
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+
+.stamp-added svg {
+  color: #7fd48a;
+}
+
+.stamp-refused {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+/* 5: "Scan next member": grey, below the rewards (design 5). */
+.member-found button.scan-next {
+  height: 3.25rem;
+  border: 0;
+  border-radius: 0.75rem;
+  background: var(--staff-card);
+  color: #fff;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
 .found-note {
   margin: 0;
   font-size: 0.75rem;

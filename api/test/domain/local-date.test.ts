@@ -4,6 +4,7 @@ import {
   daysBetween,
   isLocalDate,
   localDate,
+  localTime,
 } from '../../src/domain/local-date';
 
 const VANCOUVER = 'America/Vancouver';
@@ -89,6 +90,19 @@ describe('localDate', () => {
     expect(() => localDate(new Date('not a date'), VANCOUVER)).toThrow(
       RangeError,
     );
+  });
+});
+
+describe('localTime (M10.4)', () => {
+  it.each([
+    // 19:41 UTC = 12:41 in Vancouver (UTC-7 all year since 2026).
+    ['2026-12-14T19:41:30Z', 'America/Vancouver', '12:41'],
+    // Just after local midnight: 00:05, never "24:05".
+    ['2026-12-15T07:05:00Z', 'America/Vancouver', '00:05'],
+    // Toronto is UTC-5 in December.
+    ['2026-12-14T19:41:00Z', 'America/Toronto', '14:41'],
+  ])('%s in %s is %s', (utc, zone, want) => {
+    expect(localTime(new Date(utc), zone)).toBe(want);
   });
 });
 
