@@ -122,8 +122,10 @@ describe('a good scan → screen 5', () => {
     expect(screen.getByText('Stamps · 1st card')).toBeTruthy();
     expect(screen.getByText('4 of 10 stamps')).toBeTruthy();
     expect(screen.getByText('Last visit: Dec 8')).toBeTruthy();
-    // The camera is off while the card is shown.
-    expect(camera.running()).toBe(0);
+    // The camera is off while the card is shown. waitFor: a camera request
+    // still in progress is stopped when it arrives, a moment after the card
+    // shows (a fixed check failed about 1 run in 24 on a busy machine).
+    await vi.waitFor(() => expect(camera.running()).toBe(0));
   });
 
   it('shows ready rewards and "Already stamped today"', async () => {
