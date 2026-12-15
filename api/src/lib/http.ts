@@ -3,8 +3,7 @@ import type { APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 
 /**
  * The error codes the API can send. The web app shows a message for each
- * (screens 7 and 8c); later steps add more (e.g. ALREADY_VISITED_TODAY in M10,
- * CARD_NOT_FOUND in M13).
+ * (screens 7 and 8c); later steps add more (e.g. CARD_NOT_FOUND in M13).
  */
 export type ErrorCode =
   | 'UNAUTHORIZED' // no valid sign-in (401)
@@ -16,6 +15,9 @@ export type ErrorCode =
   | 'QR_EXPIRED' // scan: the code's time is over (422, M9)
   | 'QR_ALREADY_USED' // scan: this code was scanned before (409, M9)
   | 'NOT_YOUR_BRANCH' // scan: the tablet's branch isn't in your profile (403, M9)
+  | 'SCAN_EXPIRED' // stamp: no recent scan of this code by you at this branch (422, M10)
+  | 'ALREADY_VISITED_TODAY' // stamp: a stamp or free ramen today already (409, M10)
+  | 'CARD_FULL' // stamp: 10 stamps, the free ramen comes next (409, M10)
   | 'SERVER_ERROR'; // our bug or an AWS problem (500)
 
 /** An answer with a JSON body. `unknown` = any value that JSON can hold. */

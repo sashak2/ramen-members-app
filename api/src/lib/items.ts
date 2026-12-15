@@ -248,6 +248,33 @@ export function parseCard(items: readonly RawItem[]): Card | null {
   return card;
 }
 
+/** A card as the stamp transaction needs it: the card plus its version. */
+export interface StoredCard {
+  card: Card;
+  /**
+   * The CARD item's version (optimistic lock, M10): every stamp writes
+   * version + 1 and only succeeds if the version is still the one it read.
+   * 0 = a CARD item without a version (only possible if written by hand).
+   */
+  version: number;
+}
+
+/**
+ * Like parseCard, plus the CARD item's version, for the stamp (M10).
+ * null = no card yet: the first stamp creates it.
+ */
+export function parseStoredCard(items: readonly RawItem[]): StoredCard | null {
+  const card = parseCard(items);
+  if (!card) return null;
+  // parseCard found the CARD item, so find() can't miss here; `!` says so.
+  const cardItem = items.find((item) => item.SK === CARD_SK)!;
+  if (cardItem.version === undefined) return { card, version: 0 };
+  const p = new Problems();
+  const version = p.count(cardItem, 'version');
+  p.throwIfAny('card');
+  return { card, version };
+}
+
 function parseReward(item: RawItem, p: Problems): Reward {
   const reward: Reward = {
     status: p.oneOf(item, 'status', ['READY', 'USED'] as const),
@@ -380,4 +407,50 @@ export function qrGuardItem(scan: QrScan): RawItem {
     expiresAt:
       Math.ceil(scan.tokenExpiresAt.getTime() / 1000) + QR_GUARD_MARGIN_SECONDS,
   };
+}
+
+/** A QR guard as the stamp reads it back (M10): who scanned whose code, where, when. */
+export interface QrGuard {
+  memberId: string;
+  scannedBy: string;
+  branchId: string;
+  scannedAt: Date;
+}
+
+/**
+ * Checks a QR#<tokenId> / QR item (M10). The stamp takes the member id from
+ * here, never from the tablet, so every field is checked like the others.
+ */
+export function parseQrGuard(item: RawItem): QrGuard {
+  const p = new Problems();
+  const ids = {
+    memberId: p.text(item, 'memberId'),
+    scannedBy: p.text(item, 'scannedBy'),
+    branchId: p.text(item, 'branchId'),
+  };
+  for (const [name, value] of Object.entries(ids)) {
+    if (value && !isValidId(name, value)) p.list.push(`${name} is not valid`);
+  }
+  const scannedAtText = p.text(item, 'scannedAt');
+  const scannedAt = new Date(scannedAtText);
+  // toISOString() round trip: only the exact format qrGuardItem writes.
+  if (
+    scannedAtText &&
+    (Number.isNaN(scannedAt.getTime()) ||
+      scannedAt.toISOString() !== scannedAtText)
+  ) {
+    p.list.push('scannedAt must be a time like 2026-12-14T19:31:50.123Z');
+  }
+  p.throwIfAny('QR guard');
+  return { ...ids, scannedAt };
+}
+
+function isValidId(name: string, value: string): boolean {
+  try {
+    if (name === 'branchId') checkBranchId(value);
+    else checkUserId(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
