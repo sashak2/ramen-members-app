@@ -8,6 +8,55 @@ import {
 const NOW = Date.UTC(2026, 11, 8);
 const SECRET_EMAIL = 'member1@example.com';
 
+// A stamp at 19:30 UTC on Dec 14; expiry times worked out by code.
+const STAMPED = '2026-12-14T19:30:00.000Z';
+const STAMPED_S = Date.parse(STAMPED) / 1000;
+const DAY_S = 24 * 60 * 60;
+
+/** A VISIT item in typed JSON; `extra` adds or replaces fields. */
+function visitItem(extra: Record<string, unknown> = {}) {
+  return {
+    PK: { S: 'MEMBER#01JF0000000000000000000001' },
+    SK: { S: 'VISIT#2026-12-14' },
+    type: { S: 'VISIT' },
+    memberId: { S: '01JF0000000000000000000001' },
+    visitOn: { S: '2026-12-14' },
+    kind: { S: 'STAMP' },
+    branchId: { S: 'br1' },
+    cardNo: { N: '1' },
+    stampNo: { N: '2' },
+    eventId: { S: '01JFSTAMP00000000000000001' },
+    staffId: { S: '01JF0000000000000000000002' },
+    at: { S: STAMPED },
+    lastVisitBefore: { S: '2026-12-13' },
+    expiresAt: { N: String(STAMPED_S + 30 * DAY_S) },
+    ...extra,
+  };
+}
+
+/** A STAMP log row in typed JSON. */
+function logItem(extra: Record<string, unknown> = {}) {
+  return {
+    PK: { S: 'DAY#2026-12-14' },
+    SK: { S: `${STAMPED}#01JFSTAMP00000000000000001` },
+    eventId: { S: '01JFSTAMP00000000000000001' },
+    at: { S: STAMPED },
+    day: { S: '2026-12-14' },
+    action: { S: 'STAMP' },
+    memberId: { S: '01JF0000000000000000000001' },
+    staffId: { S: '01JF0000000000000000000002' },
+    branchId: { S: 'br1' },
+    cardNo: { N: '1' },
+    stampsBefore: { N: '1' },
+    stampsAfter: { N: '2' },
+    requestId: { S: 'req-1' },
+    GSI1PK: { S: 'MEMBER#01JF0000000000000000000001' },
+    GSI1SK: { S: `${STAMPED}#01JFSTAMP00000000000000001` },
+    expiresAt: { N: String(STAMPED_S + 60 * DAY_S) },
+    ...extra,
+  };
+}
+
 // A fake AWS: answers like a healthy, privacy-friendly stack.
 // "changes" lets a test break one answer, keyed by "service command".
 function fakeAws(stage: 'dev' | 'prod', changes: Record<string, unknown> = {}) {
@@ -114,6 +163,9 @@ function fakeAws(stage: 'dev' | 'prod', changes: Record<string, unknown> = {}) {
         },
       ],
     },
+    // M10.5: one stamp's VISIT and its log row, as M10.3 writes them.
+    'dynamodb scan VISIT#': { Items: [visitItem()] },
+    'dynamodb scan DAY#': { Items: [logItem()] },
     // M9.4: one QR guard, scanned 10 s ago, expiring 70 s after its scan.
     'dynamodb scan QR#': {
       Items: [
@@ -176,7 +228,8 @@ describe.each(['dev', 'prod'] as const)('privacy checks (%s)', (stage) => {
     }
   });
 
-  it('scans only the App table, for STAFF# and QR# items', async () => {
+  // M10.5 (changed on purpose): also VISIT# items and the log table's rows.
+  it('scans the App table for STAFF#, QR# and VISIT# items, the log for DAY# rows', async () => {
     const { aws, calls } = fakeAws(stage);
     const results = await checkStack(stage, aws, NOW);
     const scans = calls.filter((args) => args[1] === 'scan');
@@ -200,6 +253,26 @@ describe.each(['dev', 'prod'] as const)('privacy checks (%s)', (stage) => {
         'begins_with(PK, :qr)',
         '--expression-attribute-values',
         '{":qr":{"S":"QR#"}}',
+      ],
+      [
+        'dynamodb',
+        'scan',
+        '--table-name',
+        `RamenApp-${stage}-AppTable-1`,
+        '--filter-expression',
+        'begins_with(SK, :visit)',
+        '--expression-attribute-values',
+        '{":visit":{"S":"VISIT#"}}',
+      ],
+      [
+        'dynamodb',
+        'scan',
+        '--table-name',
+        `RamenApp-${stage}-LogTable-2`,
+        '--filter-expression',
+        'begins_with(PK, :day)',
+        '--expression-attribute-values',
+        '{":day":{"S":"DAY#"}}',
       ],
     ]);
     expect(results.find((r) => r.name.startsWith('QR guards'))).toStrictEqual({
@@ -507,5 +580,125 @@ describe('privacy checks find problems', () => {
     expect(failed(await checkStack('dev', aws, NOW))).toEqual([
       'Login emails sent by SES in ca-central-1',
     ]);
+  });
+});
+
+describe('visits and log rows (M10.5)', () => {
+  const VISITS = 'Visits hold only ids, a branch, numbers and times (30 days)';
+  const LOGS = 'Log rows hold only ids, a branch, numbers and times (2 months)';
+
+  it('reports counts when all is fine', async () => {
+    const results = await checkStack('dev', fakeAws('dev').aws, NOW);
+    expect(results.find((r) => r.name === VISITS)).toMatchObject({
+      ok: true,
+      detail: '1 visit',
+    });
+    expect(results.find((r) => r.name === LOGS)).toMatchObject({
+      ok: true,
+      detail: '1 log row',
+    });
+  });
+
+  it.each<
+    [string, string, Record<string, unknown>, Record<string, unknown>, string]
+  >([
+    [
+      'a visit with an email field',
+      VISITS,
+      { email: { S: SECRET_EMAIL } },
+      {},
+      'also: email',
+    ],
+    [
+      'a visit kept 31 days + 1 s',
+      VISITS,
+      { expiresAt: { N: String(STAMPED_S + 31 * DAY_S + 1) } },
+      {},
+      '1 without the planned expiry',
+    ],
+    [
+      'a visit without a time',
+      VISITS,
+      { at: { S: 'today' } },
+      {},
+      '1 without the planned expiry',
+    ],
+    [
+      'a visit expiring before its time',
+      VISITS,
+      { expiresAt: { N: String(STAMPED_S - 1) } },
+      {},
+      '1 without the planned expiry',
+    ],
+    [
+      'a log row with a name',
+      LOGS,
+      {},
+      { displayName: { S: 'Aki' } },
+      'also: displayName',
+    ],
+    [
+      'a log row kept 61 days + 1 s',
+      LOGS,
+      {},
+      { expiresAt: { N: String(STAMPED_S + 61 * DAY_S + 1) } },
+      '1 without the planned expiry',
+    ],
+    [
+      'a log row that never expires',
+      LOGS,
+      {},
+      { expiresAt: { S: 'never' } },
+      '1 without the planned expiry',
+    ],
+  ])(
+    '%s fails, without printing values',
+    async (_n, name, visit, log, detail) => {
+      const { aws } = fakeAws('dev', {
+        'dynamodb scan VISIT#': { Items: [visitItem(visit)] },
+        'dynamodb scan DAY#': { Items: [logItem(log)] },
+      });
+      const results = await checkStack('dev', aws, NOW);
+      expect(failed(results)).toEqual([name]);
+      const line = results.find((r) => !r.ok)!.detail;
+      expect(line).toBe(detail);
+      expect(line).not.toMatch(/@|Aki/);
+    },
+  );
+
+  it('exactly 31 and 61 days are still fine', async () => {
+    const { aws } = fakeAws('dev', {
+      'dynamodb scan VISIT#': {
+        Items: [
+          visitItem({ expiresAt: { N: String(STAMPED_S + 31 * DAY_S) } }),
+        ],
+      },
+      'dynamodb scan DAY#': {
+        Items: [logItem({ expiresAt: { N: String(STAMPED_S + 61 * DAY_S) } })],
+      },
+    });
+    expect(failed(await checkStack('dev', aws, NOW))).toEqual([]);
+  });
+
+  it('allows a CARD_RESET row with lostRewards, and no rows at all', async () => {
+    const reset = logItem({
+      action: { S: 'CARD_RESET' },
+      lostRewards: { L: [{ S: 'TOPPING' }] },
+    });
+    const withReset = fakeAws('dev', {
+      'dynamodb scan DAY#': { Items: [reset] },
+    });
+    expect(failed(await checkStack('dev', withReset.aws, NOW))).toEqual([]);
+    const empty = fakeAws('dev', {
+      'dynamodb scan VISIT#': { Items: [] },
+      'dynamodb scan DAY#': { Items: [] },
+    });
+    const results = await checkStack('dev', empty.aws, NOW);
+    expect(failed(results)).toEqual([]);
+    expect(results.find((r) => r.name === LOGS)?.detail).toBe('0 log rows');
+  });
+
+  it('counts all checks: 24 since M10.5', async () => {
+    expect(await checkStack('dev', fakeAws('dev').aws, NOW)).toHaveLength(24);
   });
 });
